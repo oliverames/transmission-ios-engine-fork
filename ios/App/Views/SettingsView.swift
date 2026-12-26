@@ -18,7 +18,7 @@ struct SettingsView: View {
                 Toggle("Use Incomplete Folder", isOn: $draft.incompleteDirEnabled)
 
                 LabeledContent("Files Location") {
-                    Text("On My iPhone / Transmission / Downloads")
+                    Text("Transmission / Downloads")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.trailing)
@@ -349,7 +349,7 @@ private struct AltSpeedScheduleView: View {
 
 // MARK: - Transfer Groups Manager (Mac GroupsPrefsController parity)
 
-private struct TransferGroupsSettingsView: View {
+struct TransferGroupsSettingsView: View {
     @Environment(TransmissionStore.self) private var store
     @State private var editingGroup: TransferGroup? = nil
 

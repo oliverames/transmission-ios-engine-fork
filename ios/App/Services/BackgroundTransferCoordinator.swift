@@ -55,7 +55,7 @@ final class BackgroundTransferCoordinator {
     func ensureContinuedProcessingIfNeeded(enabled: Bool, activeDownloads: [TorrentItem], totalDownloadSpeed: UInt64) {
         guard enabled else {
             finishContinuedTask(success: true)
-            backgroundStatusSummary = "Background downloads disabled"
+            backgroundStatusSummary = "Disabled"
             return
         }
 
@@ -83,7 +83,7 @@ final class BackgroundTransferCoordinator {
             }
         }
         guard registered else {
-            backgroundStatusSummary = "Background continued processing unavailable"
+            backgroundStatusSummary = "Standard mode"
             return
         }
 
@@ -102,7 +102,7 @@ final class BackgroundTransferCoordinator {
 
         activeContinuedTaskIdentifier = taskID
         lastScheduledAt = .now
-        backgroundStatusSummary = "Active continued background transfer"
+        backgroundStatusSummary = "Active (iOS 27)"
 
         Task {
             do {
@@ -112,7 +112,7 @@ final class BackgroundTransferCoordinator {
                     if self.activeContinuedTaskIdentifier == taskID {
                         self.activeContinuedTaskIdentifier = nil
                     }
-                    self.backgroundStatusSummary = "Fallback background mode"
+                    self.backgroundStatusSummary = "Ready (Standard)"
                 }
             }
         }

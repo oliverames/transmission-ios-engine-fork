@@ -83,18 +83,24 @@ struct TransmissionLiveActivityWidget: Widget {
 
 private struct LockScreenLiveActivityView: View {
     let state: TransmissionActivityAttributes.ContentState
+    @Environment(\.widgetRenderingMode) private var widgetRenderingMode
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color(red: 0.78, green: 0.16, blue: 0.17).gradient)
+                        .fill(
+                            widgetRenderingMode == .accented
+                                ? AnyShapeStyle(.primary.opacity(0.18))
+                                : AnyShapeStyle(Color(red: 0.78, green: 0.16, blue: 0.17).gradient)
+                        )
                         .frame(width: 28, height: 28)
                     Image(systemName: "arrow.up.arrow.down")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
                 }
+                .widgetAccentable()
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(state.leadTorrentName)
@@ -115,23 +121,28 @@ private struct LockScreenLiveActivityView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(.cyan.opacity(0.18), in: Capsule())
+                        .widgetAccentable()
                 }
 
                 Text("\(Int((state.overallProgress * 100).rounded()))%")
                     .font(.headline.monospacedDigit().weight(.bold))
+                    .widgetAccentable()
             }
 
             ProgressView(value: state.overallProgress)
                 .tint(state.downloadingCount > 0 ? .blue : .green)
+                .widgetAccentable()
 
             HStack {
                 Label(widgetSpeed(state.downloadSpeedBytesPerSec), systemImage: "arrow.down")
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.blue)
+                    .widgetAccentable()
                 Spacer()
                 Label(widgetSpeed(state.uploadSpeedBytesPerSec), systemImage: "arrow.up")
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(.green)
+                    .widgetAccentable()
                 if state.leadTorrentETA >= 0 {
                     Spacer()
                     Label(widgetDuration(state.leadTorrentETA), systemImage: "clock")

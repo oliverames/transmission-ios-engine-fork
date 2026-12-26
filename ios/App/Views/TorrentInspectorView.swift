@@ -29,9 +29,11 @@ struct TorrentInspectorView: View {
 
     @Environment(TransmissionStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var inspectorTabNamespace
 
     @State private var activeTab: InspectorTab = .activity
     @State private var piecesMode: PiecesDisplayMode = .progress
+    @State private var copiedHash = false
     @State private var isConfirmingRemove = false
     @State private var isShowingAddTracker = false
     @State private var newTrackerURL = ""
@@ -51,30 +53,34 @@ struct TorrentInspectorView: View {
     var body: some View {
         if let item {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     heroHeaderCard(item)
+                        .padding(.horizontal, 16)
+
                     inspectorTabPicker
 
-                    switch activeTab {
-                    case .activity:
-                        activitySection(item)
-                    case .general:
-                        generalSection(item)
-                    case .files:
-                        filesSection(item)
-                    case .peers:
-                        peersSection(item)
-                    case .trackers:
-                        trackersSection(item)
-                    case .options:
-                        InspectorOptionsSection(item: item)
+                    Group {
+                        switch activeTab {
+                        case .activity:
+                            activitySection(item)
+                        case .general:
+                            generalSection(item)
+                        case .files:
+                            filesSection(item)
+                        case .peers:
+                            peersSection(item)
+                        case .trackers:
+                            trackersSection(item)
+                        case .options:
+                            InspectorOptionsSection(item: item)
+                        }
                     }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle(item.name)
+            .navigationTitle("Inspector")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -230,6 +236,22 @@ struct TorrentInspectorView: View {
                 Text("Enter a subfolder inside Transmission's Downloads folder (leave blank for root Downloads).")
             }
             .quickLookPreview($quickLookURL)
+            #if DEBUG
+            .task {
+                if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--review-screen=inspector-") }) {
+                    let tabName = String(arg.dropFirst("--review-screen=inspector-".count))
+                    switch tabName {
+                    case "activity": activeTab = .activity
+                    case "general": activeTab = .general
+                    case "files": activeTab = .files
+                    case "peers": activeTab = .peers
+                    case "trackers": activeTab = .trackers
+                    case "options": activeTab = .options
+                    default: break
+                    }
+                }
+            }
+            #endif
         } else {
             ContentUnavailableView("Transfer Removed", systemImage: "tray")
         }
@@ -256,7 +278,7 @@ struct TorrentInspectorView: View {
 
             TransmissionProgressBar(progress: item.displayProgress, color: item.barColor)
 
-            HStack(spacing: 16) {
+            HStack(spacing: 8) {
                 metricPill(
                     title: "Download",
                     value: TRFormat.compactSpeed(item.downloadSpeed),
@@ -288,44 +310,65 @@ struct TorrentInspectorView: View {
     }
 
     private func metricPill(title: String, value: String, color: Color, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(title, systemImage: symbol)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 3) {
+                Image(systemName: symbol)
+                Text(title)
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+
             Text(value)
-                .font(.callout.monospacedDigit().weight(.semibold))
+                .font(.subheadline.monospacedDigit().weight(.semibold))
                 .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var inspectorTabPicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(InspectorTab.allCases) { tab in
-                        let selected = activeTab == tab
-                        Button {
-                            withAnimation(.snappy) {
-                                activeTab = tab
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassEffectContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(InspectorTab.allCases) { tab in
+                            let selected = activeTab == tab
+                            Button {
+                                withAnimation(.snappy) {
+                                    activeTab = tab
+                                }
+                            } label: {
+                                Label(tab.rawValue, systemImage: tab.symbolName)
+                                    .font(.subheadline.weight(selected ? .semibold : .medium))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .foregroundStyle(selected ? .white : .primary)
+                                    .glassEffect(
+                                        selected
+                                            ? .regular.tint(TransmissionTheme.accentRed).interactive()
+                                            : .regular.interactive(),
+                                        in: .capsule
+                                    )
+                                    .glassEffectID(tab.id, in: inspectorTabNamespace)
                             }
-                        } label: {
-                            Label(tab.rawValue, systemImage: tab.symbolName)
-                                .font(.subheadline.weight(selected ? .semibold : .medium))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .foregroundStyle(selected ? .white : .primary)
-                                .glassEffect(
-                                    selected
-                                        ? .regular.tint(TransmissionTheme.accentRed).interactive()
-                                        : .regular.interactive(),
-                                    in: .capsule
-                                )
+                            .buttonStyle(.plain)
+                            .id(tab)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 2)
+            }
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .onAppear {
+                proxy.scrollTo(activeTab, anchor: .center)
+            }
+            .onChange(of: activeTab) { _, target in
+                withAnimation(.snappy) {
+                    proxy.scrollTo(target, anchor: .center)
+                }
             }
         }
     }
@@ -349,37 +392,80 @@ struct TorrentInspectorView: View {
             }
 
             let samples = store.torrentSpeedHistory[item.id] ?? []
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Transfer Speed")
-                    .font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Transfer Speed")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    HStack(spacing: 12) {
+                        HStack(spacing: 4) {
+                            Circle().fill(TransmissionTheme.downloadingBlue).frame(width: 7, height: 7)
+                            Text("Down")
+                        }
+                        HStack(spacing: 4) {
+                            Circle().fill(TransmissionTheme.seedingGreen).frame(width: 7, height: 7)
+                            Text("Up")
+                        }
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                }
+
                 if samples.count >= 2 {
                     Chart {
                         ForEach(samples) { s in
                             AreaMark(
                                 x: .value("Time", s.timestamp),
-                                y: .value("Download", Double(s.downloadBytesPerSec) / 1_000_000.0)
+                                y: .value("Download", Double(s.downloadBytesPerSec) / 1_000_000.0),
+                                series: .value("Series", "DownloadArea"),
+                                stacking: .unstacked
                             )
-                            .foregroundStyle(TransmissionTheme.downloadingBlue.opacity(0.22))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [TransmissionTheme.downloadingBlue.opacity(0.24), TransmissionTheme.downloadingBlue.opacity(0.02)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
                             .interpolationMethod(.catmullRom)
 
                             LineMark(
                                 x: .value("Time", s.timestamp),
-                                y: .value("Download", Double(s.downloadBytesPerSec) / 1_000_000.0)
+                                y: .value("Download", Double(s.downloadBytesPerSec) / 1_000_000.0),
+                                series: .value("Series", "Download")
                             )
                             .foregroundStyle(TransmissionTheme.downloadingBlue)
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                            .interpolationMethod(.catmullRom)
+
+                            AreaMark(
+                                x: .value("Time", s.timestamp),
+                                y: .value("Upload", Double(s.uploadBytesPerSec) / 1_000_000.0),
+                                series: .value("Series", "UploadArea"),
+                                stacking: .unstacked
+                            )
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [TransmissionTheme.seedingGreen.opacity(0.20), TransmissionTheme.seedingGreen.opacity(0.02)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
                             .interpolationMethod(.catmullRom)
 
                             LineMark(
                                 x: .value("Time", s.timestamp),
-                                y: .value("Upload", Double(s.uploadBytesPerSec) / 1_000_000.0)
+                                y: .value("Upload", Double(s.uploadBytesPerSec) / 1_000_000.0),
+                                series: .value("Series", "Upload")
                             )
                             .foregroundStyle(TransmissionTheme.seedingGreen)
+                            .lineStyle(StrokeStyle(lineWidth: 2.0, lineCap: .round))
                             .interpolationMethod(.catmullRom)
                         }
                     }
                     .chartYAxisLabel("MB/s")
                     .chartXAxis(.hidden)
-                    .frame(height: 140)
+                    .frame(height: 150)
                 } else {
                     Text("Collecting live speed telemetry…")
                         .font(.caption)
@@ -392,20 +478,31 @@ struct TorrentInspectorView: View {
 
             infoCard(title: "Progress & Integrity") {
                 infoRow("State", item.status.label)
+                Divider()
                 infoRow("Progress", TRFormat.percent(item.percentDone))
-                infoRow("Have", "\(TRFormat.bytes(item.haveValid)) verified (\(TRFormat.bytes(item.haveUnchecked)) unchecked)")
+                Divider()
+                infoRow("Have", "\(TRFormat.bytes(item.haveValid)) verified")
+                Divider()
                 infoRow("Remaining", TRFormat.bytes(item.leftUntilDone))
+                Divider()
                 infoRow("Downloaded", TRFormat.bytes(item.downloadedEver))
+                Divider()
                 infoRow("Uploaded", TRFormat.bytes(item.uploadedEver))
+                Divider()
                 infoRow("Failed Hash", TRFormat.bytes(item.corruptEver))
+                Divider()
                 infoRow("ETA", TRFormat.eta(item.eta))
             }
 
             infoCard(title: "Dates & Duration") {
-                infoRow("Added", item.addedDate?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                infoRow("Completed", item.doneDate?.formatted(date: .abbreviated, time: .shortened) ?? "—")
-                infoRow("Last Activity", item.activityDate?.formatted(date: .abbreviated, time: .shortened) ?? "—")
+                infoRow("Added", item.addedDate?.formatted(date: .abbreviated, time: .shortened) ?? "-")
+                Divider()
+                infoRow("Completed", item.doneDate?.formatted(date: .abbreviated, time: .shortened) ?? "-")
+                Divider()
+                infoRow("Last Activity", item.activityDate?.formatted(date: .abbreviated, time: .shortened) ?? "-")
+                Divider()
                 infoRow("Downloading Time", TRFormat.duration(item.secondsDownloading))
+                Divider()
                 infoRow("Seeding Time", TRFormat.duration(item.secondsSeeding))
             }
         }
@@ -417,29 +514,49 @@ struct TorrentInspectorView: View {
         VStack(spacing: 14) {
             infoCard(title: "Torrent Info") {
                 infoRow("Pieces", item.hasMetadata ? "\(item.pieceCount.formatted()) × \(TRFormat.bytes(UInt64(item.pieceSize)))" : "Pending metadata")
+                Divider()
                 infoRow("Total Size", TRFormat.bytes(item.totalSize))
+                Divider()
                 infoRow("Selected Size", TRFormat.bytes(item.sizeWhenDone))
-                infoRow("Privacy", item.isPrivate ? "Private torrent (DHT/PEX disabled)" : "Public torrent")
-                if !item.creator.isEmpty { infoRow("Creator", item.creator) }
+                Divider()
+                infoRow("Privacy", item.isPrivate ? "Private (DHT/PEX disabled)" : "Public torrent")
+                if !item.creator.isEmpty {
+                    Divider()
+                    infoRow("Creator", item.creator)
+                }
                 if let created = item.dateCreated {
+                    Divider()
                     infoRow("Created On", created.formatted(date: .abbreviated, time: .shortened))
                 }
-                if !item.source.isEmpty { infoRow("Source", item.source) }
+                if !item.source.isEmpty {
+                    Divider()
+                    infoRow("Source", item.source)
+                }
+                Divider()
                 infoRow("Location", (item.downloadDir as NSString).lastPathComponent)
             }
 
             infoCard(title: "Info Hash") {
-                HStack {
-                    Text(item.hashString)
-                        .font(.system(.caption, design: .monospaced))
+                HStack(spacing: 10) {
+                    Text(verbatim: item.hashString)
+                        .font(.system(.caption2, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .textSelection(.enabled)
-                    Spacer()
+                    Spacer(minLength: 4)
                     Button {
                         UIPasteboard.general.string = item.hashString
+                        withAnimation(.snappy) { copiedHash = true }
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            withAnimation(.snappy) { copiedHash = false }
+                        }
                     } label: {
-                        Image(systemName: "doc.on.doc")
+                        Image(systemName: copiedHash ? "checkmark" : "doc.on.doc")
+                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.glass)
+                    .accessibilityLabel("Copy Info Hash")
                 }
             }
 
@@ -452,22 +569,26 @@ struct TorrentInspectorView: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    UIPasteboard.general.string = store.magnetLink(for: item.id)
-                } label: {
-                    Label("Copy Magnet", systemImage: "link")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    Button {
+                        UIPasteboard.general.string = store.magnetLink(for: item.id)
+                    } label: {
+                        Label("Copy Magnet", systemImage: "link")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
 
-                Button {
-                    store.verifyTorrent(item.id)
-                } label: {
-                    Label("Verify Data", systemImage: "checkmark.shield")
-                        .frame(maxWidth: .infinity)
+                    Button {
+                        store.verifyTorrent(item.id)
+                    } label: {
+                        Label("Verify Data", systemImage: "checkmark.shield")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
                 }
-                .buttonStyle(.glass)
             }
         }
     }
@@ -486,20 +607,22 @@ struct TorrentInspectorView: View {
                     description: Text(item.hasMetadata ? "This torrent has no files." : "File list will appear as soon as magnet metadata downloads.")
                 )
             } else {
-                HStack {
-                    Text("\(files.count) \(files.count == 1 ? "file" : "files") • \(TRFormat.bytes(item.totalSize))")
+                HStack(spacing: 12) {
+                    Text("\(files.count) \(files.count == 1 ? "file" : "files") · \(TRFormat.bytes(item.totalSize))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Select All") {
-                        store.setFilesWanted(files.map(\.id), wanted: true, for: item.id)
-                    }
-                    .font(.caption.weight(.semibold))
-                    Button("Deselect All") {
-                        store.setFilesWanted(files.map(\.id), wanted: false, for: item.id)
+                    HStack(spacing: 14) {
+                        Button("Select All") {
+                            store.setFilesWanted(files.map(\.id), wanted: true, for: item.id)
+                        }
+                        Button("Deselect All") {
+                            store.setFilesWanted(files.map(\.id), wanted: false, for: item.id)
+                        }
                     }
                     .font(.caption.weight(.semibold))
                 }
+                .padding(.horizontal, 4)
 
                 VStack(spacing: 8) {
                     ForEach(nodes) { node in
@@ -572,7 +695,7 @@ struct TorrentInspectorView: View {
                     ForEach(peers) { peer in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Text("\(peer.address):\(peer.port)")
+                                Text(verbatim: "\(peer.address):\(peer.port)")
                                     .font(.system(.caption, design: .monospaced).weight(.semibold))
                                 if peer.isEncrypted {
                                     Image(systemName: "lock.fill")
@@ -651,31 +774,40 @@ struct TorrentInspectorView: View {
         let sortedTiers = grouped.keys.sorted()
 
         return VStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Button {
-                    isShowingAddTracker = true
-                } label: {
-                    Label("Add Tracker", systemImage: "plus")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
-
-                Button {
-                    editableTrackerText = store.trackerListString(for: item.id)
-                    isShowingEditTrackers = true
-                } label: {
-                    Label("Edit List", systemImage: "pencil")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glass)
-
-                if item.canManualAnnounce {
+            GlassEffectContainer(spacing: 8) {
+                HStack(spacing: 8) {
                     Button {
-                        store.reannounceTorrent(item.id)
+                        isShowingAddTracker = true
                     } label: {
-                        Label("Update", systemImage: "arrow.clockwise")
+                        Label("Add", systemImage: "plus")
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glass)
+
+                    Button {
+                        editableTrackerText = store.trackerListString(for: item.id)
+                        isShowingEditTrackers = true
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
+
+                    if item.canManualAnnounce {
+                        Button {
+                            store.reannounceTorrent(item.id)
+                        } label: {
+                            Label("Update", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glassProminent)
+                    }
                 }
             }
 
@@ -794,8 +926,14 @@ private struct FileNodeRow: View {
                     Button {
                         withAnimation(.snappy) { isExpanded.toggle() }
                     } label: {
-                        Image(systemName: isExpanded ? "folder.fill" : "folder")
-                            .foregroundStyle(.blue)
+                        HStack(spacing: 5) {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 10)
+                            Image(systemName: isExpanded ? "folder.fill" : "folder")
+                                .foregroundStyle(.blue)
+                        }
                     }
                     .buttonStyle(.plain)
                 } else {
@@ -950,13 +1088,16 @@ private struct InspectorOptionsSection: View {
             }
 
             optionCard("Seeding Limits") {
-                Picker("Seed Ratio Limit", selection: $ratioMode) {
-                    Text("Global Setting").tag(0)
-                    Text("Stop at Ratio").tag(1)
-                    Text("Unlimited").tag(2)
-                }
-                .onChange(of: ratioMode) { _, val in
-                    store.setRatioLimit(mode: val, limit: ratioLimit, for: item.id)
+                LabeledContent("Seed Ratio Limit") {
+                    Picker("Seed Ratio Limit", selection: $ratioMode) {
+                        Text("Global Setting").tag(0)
+                        Text("Stop at Ratio").tag(1)
+                        Text("Unlimited").tag(2)
+                    }
+                    .labelsHidden()
+                    .onChange(of: ratioMode) { _, val in
+                        store.setRatioLimit(mode: val, limit: ratioLimit, for: item.id)
+                    }
                 }
 
                 if ratioMode == 1 {
@@ -968,13 +1109,16 @@ private struct InspectorOptionsSection: View {
 
                 Divider()
 
-                Picker("Inactivity Limit", selection: $idleMode) {
-                    Text("Global Setting").tag(0)
-                    Text("Stop if Idle").tag(1)
-                    Text("Unlimited").tag(2)
-                }
-                .onChange(of: idleMode) { _, val in
-                    store.setIdleLimit(mode: val, minutes: idleMinutes, for: item.id)
+                LabeledContent("Inactivity Limit") {
+                    Picker("Inactivity Limit", selection: $idleMode) {
+                        Text("Global Setting").tag(0)
+                        Text("Stop if Idle").tag(1)
+                        Text("Unlimited").tag(2)
+                    }
+                    .labelsHidden()
+                    .onChange(of: idleMode) { _, val in
+                        store.setIdleLimit(mode: val, minutes: idleMinutes, for: item.id)
+                    }
                 }
 
                 if idleMode == 1 {
@@ -1041,14 +1185,17 @@ private struct InspectorOptionsSection: View {
 
                 if !store.groups.isEmpty {
                     Divider()
-                    Picker("Transfer Group", selection: Binding(
-                        get: { store.torrentGroupAssignments[item.hashString] },
-                        set: { store.setGroup($0, for: item) }
-                    )) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(store.groups) { group in
-                            Text(group.name).tag(Optional(group.id))
+                    LabeledContent("Transfer Group") {
+                        Picker("Transfer Group", selection: Binding(
+                            get: { store.torrentGroupAssignments[item.hashString] },
+                            set: { store.setGroup($0, for: item) }
+                        )) {
+                            Text("None").tag(UUID?.none)
+                            ForEach(store.groups) { group in
+                                Text(group.name).tag(Optional(group.id))
+                            }
                         }
+                        .labelsHidden()
                     }
                 }
             }

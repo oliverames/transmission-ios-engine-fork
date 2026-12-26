@@ -5,6 +5,7 @@ struct TransfersView: View {
     let usesSplitSelection: Bool
 
     @Environment(TransmissionStore.self) private var store
+    @Namespace private var filterGlassNamespace
     @State private var isShowingFileImporter = false
     @State private var isShowingMagnetSheet = false
     @State private var isShowingURLSheet = false
@@ -42,26 +43,18 @@ struct TransfersView: View {
         .searchable(text: $store.searchText, prompt: "Search transfers, hashes, trackers")
         .searchToolbarBehavior(.minimize)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(isSelecting ? "Done" : "Select") {
-                    withAnimation(.snappy) {
-                        isSelecting.toggle()
-                        if !isSelecting { selectedIDs.removeAll() }
+            if !store.torrents.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(isSelecting ? "Done" : "Select") {
+                        withAnimation(.snappy) {
+                            isSelecting.toggle()
+                            if !isSelecting { selectedIDs.removeAll() }
+                        }
                     }
                 }
             }
 
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    withAnimation(.snappy) {
-                        store.toggleTurtleMode()
-                    }
-                } label: {
-                    Image(systemName: store.settings.altSpeedEnabled ? "tortoise.fill" : "tortoise")
-                        .foregroundStyle(store.settings.altSpeedEnabled ? TransmissionTheme.turtleTeal : .primary)
-                }
-                .accessibilityLabel("Speed Limit Mode")
-
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Section("Sort By") {
                         ForEach(TransferSort.allCases) { option in
@@ -354,14 +347,15 @@ struct TransfersView: View {
                                     : .regular.interactive(),
                                 in: .capsule
                             )
+                            .glassEffectID(filter.id, in: filterGlassNamespace)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 16)
                 .padding(.vertical, 6)
             }
         }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
     }
 
     private func filterCount(for filter: TransferFilter) -> Int {

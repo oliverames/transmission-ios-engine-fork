@@ -1165,7 +1165,9 @@ final class TransmissionStore {
                 let name = String(cString: current.pointee.ifa_name)
                 var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                 if getnameinfo(addr, socklen_t(addr.pointee.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
-                    let ip = String(cString: hostname)
+                    let nullIndex = hostname.firstIndex(of: 0) ?? hostname.count
+                    let utf8Bytes = hostname[..<nullIndex].map { UInt8(bitPattern: $0) }
+                    let ip = String(decoding: utf8Bytes, as: UTF8.self)
                     if name == "en0" {
                         return ip
                     }
@@ -1275,8 +1277,8 @@ final class TransmissionStore {
             TorrentItem(
                 id: 2,
                 hashString: "b4c28f01e29d44a72f1900c8a47b6e12c38f9910",
-                name: "Blender Open Movie — Wing It! (4K ProRes)",
-                comment: "Blender Studio Open Movie — Creative Commons Attribution 4.0",
+                name: "Blender Open Movie: Wing It! (4K ProRes)",
+                comment: "Blender Studio Open Movie, Creative Commons Attribution 4.0",
                 creator: "Transmission 4.2.0",
                 downloadDir: defaultDownloadDirectoryURL.path,
                 currentDir: defaultDownloadDirectoryURL.path,
@@ -1398,7 +1400,7 @@ final class TransmissionStore {
             LogEntryItem(level: .info, timestamp: now.addingTimeInterval(-120), name: "Transmission", message: "Transmission 4.2.0-dev started on iOS 27"),
             LogEntryItem(level: .info, timestamp: now.addingTimeInterval(-95), name: "Port Forwarding", message: "Mapped peer port 51413 via UPnP"),
             LogEntryItem(level: .info, timestamp: now.addingTimeInterval(-42), name: "Ubuntu 26.04.1 LTS Desktop (ARM64)", message: "Connected to 42 peers (19 sending, 6 receiving)"),
-            LogEntryItem(level: .info, timestamp: now.addingTimeInterval(-18), name: "Blender Open Movie — Wing It!", message: "Tracker announce succeeded (142 seeders, 23 leechers)")
+            LogEntryItem(level: .info, timestamp: now.addingTimeInterval(-18), name: "Blender Open Movie: Wing It!", message: "Tracker announce succeeded (142 seeders, 23 leechers)")
         ]
     }
 

@@ -31,6 +31,9 @@ struct RootView: View {
     @Environment(TransmissionStore.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedTab: AppTab = .transfers
+    #if DEBUG
+    @State private var debugPresentedSheet: DebugReviewSheet? = nil
+    #endif
 
     var body: some View {
         @Bindable var store = store
@@ -67,13 +70,100 @@ struct RootView: View {
         .sheet(item: $store.pendingAdd) { pending in
             AddTorrentOptionsSheet(pending: pending)
         }
+        #if DEBUG
+        .sheet(item: $debugPresentedSheet) { screen in
+            switch screen {
+            case .quickLimits:
+                GlobalQuickOptionsSheet()
+                    .presentationDetents([.medium])
+            case .addMagnet:
+                AddMagnetSheet()
+            case .createTorrent:
+                CreateTorrentSheet()
+            case .groups:
+                NavigationStack {
+                    TransferGroupsSettingsView()
+                }
+            }
+        }
+        #endif
         .alert("Transmission", item: $store.activeAlertMessage) { _ in
             Button("OK", role: .cancel) {}
         } message: { message in
             Text(message)
         }
+        #if DEBUG
+        .task {
+            applyDebugReviewLaunchArgument()
+        }
+        #endif
     }
+
+    #if DEBUG
+    private func applyDebugReviewLaunchArgument() {
+        guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--review-screen=") }) else {
+            return
+        }
+        let target = String(arg.dropFirst("--review-screen=".count))
+        switch target {
+        case "transfers":
+            selectedTab = .transfers
+        case "activity":
+            selectedTab = .activity
+        case "log":
+            selectedTab = .log
+        case "settings":
+            selectedTab = .settings
+        case "quick-limits":
+            selectedTab = .transfers
+            debugPresentedSheet = .quickLimits
+        case "add-magnet":
+            selectedTab = .transfers
+            debugPresentedSheet = .addMagnet
+        case "create-torrent":
+            selectedTab = .transfers
+            debugPresentedSheet = .createTorrent
+        case "groups":
+            selectedTab = .settings
+            debugPresentedSheet = .groups
+        case "add-options":
+            selectedTab = .transfers
+            store.pendingAdd = PendingTorrentAdd(
+                data: nil,
+                magnetLink: nil,
+                sourceFileURL: nil,
+                name: "Ubuntu 26.04.1 LTS Desktop (ARM64)",
+                hashString: "a8e19d44f60c321b5c9f11a084e19b31c4f0d921",
+                totalSize: 5_242_880_000,
+                pieceCount: 10_000,
+                pieceSize: 524_288,
+                isPrivate: false,
+                comment: "Official Ubuntu 26.04 LTS ARM64 ISO image",
+                creator: "mktorrent 1.1",
+                trackers: ["https://torrent.ubuntu.com/announce"],
+                files: [
+                    .init(id: 0, path: "ubuntu-26.04.1-desktop-arm64.iso", length: 5_242_000_000),
+                    .init(id: 1, path: "SHA256SUMS", length: 1_024),
+                    .init(id: 2, path: "SHA256SUMS.gpg", length: 833)
+                ]
+            )
+        default:
+            break
+        }
+    }
+    #endif
 }
+
+#if DEBUG
+private enum DebugReviewSheet: String, Identifiable {
+    case quickLimits = "quick-limits"
+    case addMagnet = "add-magnet"
+    case createTorrent = "create-torrent"
+    case groups = "groups"
+
+    var id: String { rawValue }
+}
+#endif
 
 /// Adapts seamlessly between single-column NavigationStack (folded iPhone / compact)
 /// and side-by-side NavigationSplitView (unfolded iPhone Duo / iPad / regular width).
@@ -81,6 +171,7 @@ private struct TransfersContainerView: View {
     @Environment(TransmissionStore.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var compactPath: [Int] = []
 
     var body: some View {
         @Bindable var store = store
@@ -104,13 +195,31 @@ private struct TransfersContainerView: View {
                 }
             }
             .navigationSplitViewStyle(.balanced)
+            #if DEBUG
+            .task {
+                if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--review-screen=inspector-") }),
+                   store.selectedTorrentID == nil {
+                    store.selectedTorrentID = arg.contains("files") ? 2 : 1
+                }
+            }
+            #endif
         } else {
-            NavigationStack {
+            NavigationStack(path: $compactPath) {
                 TransfersView(usesSplitSelection: false)
                     .navigationDestination(for: Int.self) { torrentID in
                         TorrentInspectorView(torrentID: torrentID)
                     }
             }
+            #if DEBUG
+            .task {
+                if let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--review-screen=inspector-") }),
+                   !arg.isEmpty,
+                   compactPath.isEmpty {
+                    let targetID = arg.contains("files") ? 2 : 1
+                    compactPath = [targetID]
+                }
+            }
+            #endif
         }
     }
 }
@@ -139,47 +248,9 @@ private struct GlobalSpeedAccessoryBar: View {
             Button {
                 isShowingQuickLimits = true
             } label: {
-                HStack(spacing: 10) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.down")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(TransmissionTheme.downloadingBlue)
-                        Text(TRFormat.compactSpeed(store.totalDownloadSpeed))
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.up")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(TransmissionTheme.seedingGreen)
-                        Text(TRFormat.compactSpeed(store.totalUploadSpeed))
-                            .font(.caption.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-
-                    Spacer(minLength: 4)
-
-                    if store.settings.altSpeedEnabled {
-                        Text("Turtle")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(TransmissionTheme.turtleTeal)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(TransmissionTheme.turtleTeal.opacity(0.14), in: Capsule())
-                    } else {
-                        Text("\(store.torrents.count) \(store.torrents.count == 1 ? "transfer" : "transfers")")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    speedAccessoryRow(compactCount: false)
+                    speedAccessoryRow(compactCount: true)
                 }
                 .contentShape(Rectangle())
             }
@@ -191,6 +262,52 @@ private struct GlobalSpeedAccessoryBar: View {
         .sheet(isPresented: $isShowingQuickLimits) {
             GlobalQuickOptionsSheet()
                 .presentationDetents([.medium])
+        }
+    }
+
+    @ViewBuilder
+    private func speedAccessoryRow(compactCount: Bool) -> some View {
+        HStack(spacing: compactCount ? 8 : 10) {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(TransmissionTheme.downloadingBlue)
+                Text(TRFormat.compactSpeed(store.totalDownloadSpeed))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.up")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(TransmissionTheme.seedingGreen)
+                Text(TRFormat.compactSpeed(store.totalUploadSpeed))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            Spacer(minLength: 4)
+
+            if store.settings.altSpeedEnabled {
+                Text("Turtle")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(TransmissionTheme.turtleTeal)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(TransmissionTheme.turtleTeal.opacity(0.14), in: Capsule())
+            } else if !compactCount {
+                Text("\(store.torrents.count) \(store.torrents.count == 1 ? "transfer" : "transfers")")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
         }
     }
 }
@@ -206,7 +323,18 @@ private struct GlobalQuickOptionsSheet: View {
             Form {
                 Section("Bandwidth Limits") {
                     Toggle(isOn: $draft.altSpeedEnabled) {
-                        Label("Turtle Mode (\(draft.altSpeedDownKBps)↓ / \(draft.altSpeedUpKBps)↑ KB/s)", systemImage: "tortoise.fill")
+                        HStack(spacing: 10) {
+                            Image(systemName: "tortoise.fill")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(TransmissionTheme.turtleTeal)
+                                .frame(width: 24)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Turtle Mode")
+                                Text("\(draft.altSpeedDownKBps)↓ / \(draft.altSpeedUpKBps)↑ KB/s")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                     }
 
                     Toggle("Limit Download", isOn: $draft.downloadSpeedLimited)

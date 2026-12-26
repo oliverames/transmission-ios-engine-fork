@@ -98,12 +98,17 @@ struct ActivityView: View {
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 HStack(spacing: 12) {
-                    Label("Down", systemImage: "circle.fill")
-                        .foregroundStyle(TransmissionTheme.downloadingBlue)
-                    Label("Up", systemImage: "circle.fill")
-                        .foregroundStyle(TransmissionTheme.seedingGreen)
+                    HStack(spacing: 4) {
+                        Circle().fill(TransmissionTheme.downloadingBlue).frame(width: 7, height: 7)
+                        Text("Down")
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(TransmissionTheme.seedingGreen).frame(width: 7, height: 7)
+                        Text("Up")
+                    }
                 }
                 .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
             }
 
             if store.globalSpeedHistory.count >= 2 {
@@ -111,25 +116,50 @@ struct ActivityView: View {
                     ForEach(store.globalSpeedHistory) { sample in
                         AreaMark(
                             x: .value("Time", sample.timestamp),
-                            y: .value("Download", Double(sample.downloadBytesPerSec) / 1_000_000.0)
+                            y: .value("Download", Double(sample.downloadBytesPerSec) / 1_000_000.0),
+                            series: .value("Series", "DownloadArea"),
+                            stacking: .unstacked
                         )
-                        .foregroundStyle(TransmissionTheme.downloadingBlue.opacity(0.2))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [TransmissionTheme.downloadingBlue.opacity(0.24), TransmissionTheme.downloadingBlue.opacity(0.02)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                         .interpolationMethod(.catmullRom)
 
                         LineMark(
                             x: .value("Time", sample.timestamp),
-                            y: .value("Download", Double(sample.downloadBytesPerSec) / 1_000_000.0)
+                            y: .value("Download", Double(sample.downloadBytesPerSec) / 1_000_000.0),
+                            series: .value("Series", "Download")
                         )
                         .foregroundStyle(TransmissionTheme.downloadingBlue)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
+                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        .interpolationMethod(.catmullRom)
+
+                        AreaMark(
+                            x: .value("Time", sample.timestamp),
+                            y: .value("Upload", Double(sample.uploadBytesPerSec) / 1_000_000.0),
+                            series: .value("Series", "UploadArea"),
+                            stacking: .unstacked
+                        )
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [TransmissionTheme.seedingGreen.opacity(0.20), TransmissionTheme.seedingGreen.opacity(0.02)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                         .interpolationMethod(.catmullRom)
 
                         LineMark(
                             x: .value("Time", sample.timestamp),
-                            y: .value("Upload", Double(sample.uploadBytesPerSec) / 1_000_000.0)
+                            y: .value("Upload", Double(sample.uploadBytesPerSec) / 1_000_000.0),
+                            series: .value("Series", "Upload")
                         )
                         .foregroundStyle(TransmissionTheme.seedingGreen)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
+                        .lineStyle(StrokeStyle(lineWidth: 2.0, lineCap: .round))
                         .interpolationMethod(.catmullRom)
                     }
                 }
@@ -152,36 +182,44 @@ struct ActivityView: View {
             Text("iOS Background & Live Activity")
                 .font(.subheadline.weight(.semibold))
 
-            HStack {
+            HStack(spacing: 8) {
                 Label("Background Transfers", systemImage: "arrow.down.circle.dotted")
                     .font(.subheadline)
-                Spacer()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
                 Text(store.backgroundCoordinator.backgroundStatusSummary)
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
+                    .lineLimit(1)
             }
 
             Divider()
 
-            HStack {
+            HStack(spacing: 8) {
                 Label("Live Activity", systemImage: "platter.filled.top.and.arrow.up.iphone")
                     .font(.subheadline)
-                Spacer()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
                 Text(store.liveActivity.lastStatusNote)
-                    .font(.caption)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(store.liveActivity.isActivityActive ? TransmissionTheme.seedingGreen : .secondary)
+                    .lineLimit(1)
             }
 
             Divider()
 
-            HStack {
+            HStack(spacing: 8) {
                 Label("Port Forwarding", systemImage: "network")
                     .font(.subheadline)
-                Spacer()
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
                 Text(portForwardingLabel)
-                    .font(.caption.weight(.medium))
+                    .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(store.portForwardingState == .mapped ? TransmissionTheme.seedingGreen : .secondary)
+                    .lineLimit(1)
             }
         }
         .padding(16)
@@ -190,7 +228,7 @@ struct ActivityView: View {
 
     private var portForwardingLabel: String {
         switch store.portForwardingState {
-        case .mapped: "Mapped (Port \(store.settings.peerPort))"
+        case .mapped: "Mapped (Port \(String(store.settings.peerPort)))"
         case .mapping: "Mapping…"
         case .unmapping: "Unmapping…"
         case .error: "Error"
@@ -203,11 +241,16 @@ struct ActivityView: View {
             Text(title)
                 .font(.subheadline.weight(.semibold))
             statRow("Downloaded", TRFormat.bytes(stats.downloadedBytes))
+            Divider()
             statRow("Uploaded", TRFormat.bytes(stats.uploadedBytes))
+            Divider()
             statRow("Share Ratio", TRFormat.ratio(stats.ratio))
+            Divider()
             statRow("Time Active", TRFormat.duration(stats.secondsActive))
+            Divider()
             statRow("Torrents Added", stats.filesAdded.formatted())
             if stats.sessionCount > 1 {
+                Divider()
                 statRow("Sessions Started", stats.sessionCount.formatted())
             }
         }

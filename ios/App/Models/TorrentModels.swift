@@ -326,13 +326,13 @@ struct TorrentItem: Identifiable, Hashable, Sendable {
             return "Queued to download (#\(queuePosition + 1))"
         case .downloading:
             let sources = peersSendingToUs + webSeedsSendingToUs
-            let etaText = eta >= 0 ? " • \(TRFormat.eta(eta)) left" : ""
-            return "Downloading from \(sources) of \(peersConnected) peers\(etaText)"
+            let etaText = eta >= 0 ? " · \(TRFormat.eta(eta))" : ""
+            return "\(sources) of \(peersConnected) peers\(etaText)"
         case .seedWait:
             return "Queued to seed (#\(queuePosition + 1))"
         case .seeding:
             let ratioText = "Ratio \(TRFormat.ratio(uploadRatio))"
-            return "Seeding to \(peersGettingFromUs) of \(peersConnected) peers • \(ratioText)"
+            return "Seeding · \(peersGettingFromUs)/\(peersConnected) peers · \(ratioText)"
         }
     }
 
@@ -342,9 +342,9 @@ struct TorrentItem: Identifiable, Hashable, Sendable {
         }
         let have = sizeWhenDone >= leftUntilDone ? (sizeWhenDone - leftUntilDone) : haveValid
         if isComplete {
-            return "\(TRFormat.bytes(sizeWhenDone)), uploaded \(TRFormat.bytes(uploadedEver)) (Ratio \(TRFormat.ratio(uploadRatio)))"
+            return "\(TRFormat.bytes(sizeWhenDone)) · ↑ \(TRFormat.bytes(uploadedEver))"
         }
-        return "\(TRFormat.bytes(have)) of \(TRFormat.bytes(sizeWhenDone)) (\(TRFormat.percent(percentDone)))"
+        return "\(TRFormat.bytes(have)) / \(TRFormat.bytes(sizeWhenDone)) · \(TRFormat.percent(percentDone))"
     }
 
     init(snapshot s: TRTorrentSnapshot) {

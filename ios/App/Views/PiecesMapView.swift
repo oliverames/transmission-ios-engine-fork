@@ -87,14 +87,14 @@ struct PiecesMapView: View {
                     )
                     let color = colorForCell(at: i)
                     context.fill(
-                        Path(roundedRect: rect, cornerRadius: 2.5),
+                        Path(roundedRect: rect, cornerRadius: 3),
                         with: .color(color)
                     )
                 }
             }
             .aspectRatio(CGFloat(across) / CGFloat(rows), contentMode: .fit)
-            .frame(maxHeight: 240)
-            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: 340)
+            .padding(10)
             .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .onChange(of: completeness) { _, newValue in
                 detectBlinks(newValue)
