@@ -231,6 +231,11 @@ macro(tr_add_external_auto_library ID PACKAGENAME)
                 "-DCMAKE_OSX_ARCHITECTURES:STRING=${${PACKAGENAME}_CMAKE_OSX_ARCHITECTURES}"
                 "-DCMAKE_OSX_DEPLOYMENT_TARGET:STRING=${CMAKE_OSX_DEPLOYMENT_TARGET}"
                 "-DCMAKE_OSX_SYSROOT:PATH=${CMAKE_OSX_SYSROOT}")
+            if(IOS)
+                list(APPEND ${PACKAGENAME}_EXT_PROJ_CMAKE_ARGS
+                    "-DCMAKE_SYSTEM_NAME:STRING=${CMAKE_SYSTEM_NAME}"
+                    "-DCMAKE_MACOSX_BUNDLE:BOOL=OFF")
+            endif()
         endif()
 
         if(ANDROID)

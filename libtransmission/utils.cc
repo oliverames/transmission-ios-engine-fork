@@ -35,7 +35,9 @@
 #include <arpa/inet.h>
 #endif
 
+#ifndef WITH_NSURLSESSION
 #include <curl/curl.h>
+#endif
 
 #include <fmt/format.h>
 
@@ -386,12 +388,14 @@ class tr_net_init_mgr
 private:
     tr_net_init_mgr()
     {
+#ifndef WITH_NSURLSESSION
         // try to init curl with default settings (currently ssl support + win32 sockets)
         // but if that fails, we need to init win32 sockets as a bare minimum
         if (curl_global_init(CURL_GLOBAL_ALL) != CURLE_OK)
         {
             curl_global_init(CURL_GLOBAL_WIN32);
         }
+#endif
     }
 
 public:
@@ -401,7 +405,9 @@ public:
     tr_net_init_mgr& operator=(tr_net_init_mgr&&) = delete;
     ~tr_net_init_mgr()
     {
+#ifndef WITH_NSURLSESSION
         curl_global_cleanup();
+#endif
     }
 
     static void create()

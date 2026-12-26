@@ -196,6 +196,7 @@ target_sources(${TR_NAME}
         web-utils.cc
         web-utils.h
         web.cc
+        $<$<STREQUAL:${WEB_PKG},nsurlsession>:web-nsurlsession.mm>
         web.h
         webseed.cc
         webseed.h)
@@ -217,6 +218,8 @@ tr_allow_compile_if(
         crypto-utils-openssl.cc
     [=[[CRYPTO_PKG STREQUAL "wolfssl"]]=]
         crypto-utils-wolfssl.cc
+    [=[[WEB_PKG STREQUAL "curl"]]=]
+        web.cc
     [=[[WITH_INOTIFY]]=]
         watchdir-inotify.cc
     [=[[WITH_KQUEUE]]=]
@@ -245,6 +248,7 @@ target_compile_definitions(${TR_NAME}
         $<$<STREQUAL:${CRYPTO_PKG},mbedtls>:WITH_MBEDTLS>
         $<$<STREQUAL:${CRYPTO_PKG},openssl>:WITH_OPENSSL>
         $<$<STREQUAL:${CRYPTO_PKG},wolfssl>:WITH_WOLFSSL>
+        $<$<STREQUAL:${WEB_PKG},nsurlsession>:WITH_NSURLSESSION>
         $<$<BOOL:${Intl_FOUND}>:ENABLE_GETTEXT>)
 
 tr_target_compile_definitions_for_functions(${TR_NAME}
@@ -276,7 +280,7 @@ target_link_libraries(${TR_NAME}
     PRIVATE
         Threads::Threads
         libdeflate::libdeflate
-        CURL::libcurl
+        $<$<STREQUAL:${WEB_PKG},curl>:CURL::libcurl>
         FastFloat::fast_float
         psl::psl
         natpmp::natpmp

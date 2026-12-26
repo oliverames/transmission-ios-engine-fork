@@ -15,6 +15,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #include <fmt/format.h>
 
 #include "libtransmission/error.h"
@@ -118,6 +122,13 @@ bool tr_spawn_async(
     std::string_view work_dir,
     tr_error* error)
 {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    (void)cmd;
+    (void)env;
+    (void)work_dir;
+    set_system_error(error, ENOTSUP, "Process spawning is unavailable on iOS");
+    return false;
+#else
     static bool sigchld_handler_set = false;
 
     if (!sigchld_handler_set)
@@ -172,4 +183,5 @@ bool tr_spawn_async(
     close(pipe_fds[1]);
 
     return tr_spawn_async_in_parent(pipe_fds[0], error);
+#endif
 }

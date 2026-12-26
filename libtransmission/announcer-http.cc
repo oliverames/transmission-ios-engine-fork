@@ -17,7 +17,9 @@
 #include <string_view>
 #include <utility>
 
+#ifndef WITH_NSURLSESSION
 #include <curl/curl.h>
+#endif
 
 #include <event2/http.h> /* for HTTP_OK */
 
@@ -295,8 +297,12 @@ void tr_tracker_http_announce(
      * is expensive (disabling DNS cache), so instead we have to make do with
      * a request that we don't know whether it will go through IPv6 or IPv4.
      */
-    static auto const use_curl_workaround = curl_version_info(CURLVERSION_NOW)->version_num < 0x074D00 /* 7.77.0 */;
-    if (use_curl_workaround || session->useAnnounceIP())
+#ifdef WITH_NSURLSESSION
+    static auto constexpr use_single_request = true;
+#else
+    static auto const use_single_request = curl_version_info(CURLVERSION_NOW)->version_num < 0x074D00 /* 7.77.0 */;
+#endif
+    if (use_single_request || session->useAnnounceIP())
     {
         if (session->useAnnounceIP())
         {
