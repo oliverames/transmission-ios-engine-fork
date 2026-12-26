@@ -28,6 +28,9 @@ targets:
       - path: Resources
         excludes:
           - "*.md"
+      - path: ../web/public_html
+        type: folder
+        buildPhase: resources
     dependencies:
       - framework: Vendor/LibTransmission.xcframework
         embed: false

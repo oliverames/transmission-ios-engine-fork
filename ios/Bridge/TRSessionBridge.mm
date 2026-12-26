@@ -24,6 +24,7 @@
 #include <libtransmission/rpcimpl.h>
 #include <libtransmission/torrent-metainfo.h>
 #include <libtransmission/transmission.h>
+#include <libtransmission/utils.h>
 #include <libtransmission/variant.h>
 #include <libtransmission/version.h>
 
@@ -367,9 +368,18 @@ NSError* TRError(NSInteger code, NSString* message)
         return YES;
     }
 
+    tr_lib_init();
+
     NSFileManager* fm = [NSFileManager defaultManager];
     [fm createDirectoryAtPath:_configDir withIntermediateDirectories:YES attributes:nil error:nil];
     [fm createDirectoryAtPath:_defaultDownloadDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    // Point libtransmission's built-in HTTP server at the bundled upstream web client
+    NSString* bundledWebDir = [[NSBundle mainBundle].resourcePath stringByAppendingPathComponent:@"public_html"];
+    if ([fm fileExistsAtPath:[bundledWebDir stringByAppendingPathComponent:@"index.html"]])
+    {
+        setenv("TRANSMISSION_WEB_HOME", bundledWebDir.UTF8String, 1);
+    }
 
     auto const config_dir_std = std::string{ _configDir.UTF8String };
     auto const download_dir_std = std::string{ _defaultDownloadDir.UTF8String };
@@ -1600,6 +1610,18 @@ NSError* TRError(NSInteger code, NSString* message)
     s.renamePartialFiles = tr_sessionIsIncompleteFileNamingEnabled(_session) ? YES : NO;
     s.startAddedTorrents = !tr_sessionGetPaused(_session) ? YES : NO;
 
+    auto const rawSettings = tr_sessionGetSettings(_session);
+    if (auto const* map = rawSettings.get_if<tr_variant::Map>())
+    {
+        s.verifyOnCompletion = map->value_if<bool>(TR_KEY_torrent_complete_verify_enabled).value_or(false) ? YES : NO;
+        s.defaultTrackers = TRNSStringFromStd(map->value_if<std::string_view>(TR_KEY_default_trackers).value_or(""));
+    }
+    else
+    {
+        s.verifyOnCompletion = NO;
+        s.defaultTrackers = @"";
+    }
+
     s.downloadSpeedLimited = tr_sessionIsSpeedLimited(_session, tr_direction::Down) ? YES : NO;
     s.downloadSpeedLimitKBps = tr_sessionGetSpeedLimit_KBps(_session, tr_direction::Down);
     s.uploadSpeedLimited = tr_sessionIsSpeedLimited(_session, tr_direction::Up) ? YES : NO;
@@ -1670,6 +1692,11 @@ NSError* TRError(NSInteger code, NSString* message)
     tr_sessionSetIncompleteDirEnabled(_session, s.incompleteDirEnabled ? true : false);
     tr_sessionSetIncompleteFileNamingEnabled(_session, s.renamePartialFiles ? true : false);
     tr_sessionSetPaused(_session, s.startAddedTorrents ? false : true);
+    tr_sessionSetCompleteVerifyEnabled(_session, s.verifyOnCompletion ? true : false);
+    if (s.defaultTrackers != nil)
+    {
+        tr_sessionSetDefaultTrackers(_session, s.defaultTrackers.UTF8String);
+    }
 
     tr_sessionLimitSpeed(_session, tr_direction::Down, s.downloadSpeedLimited ? true : false);
     tr_sessionSetSpeedLimit_KBps(_session, tr_direction::Down, static_cast<size_t>(s.downloadSpeedLimitKBps));

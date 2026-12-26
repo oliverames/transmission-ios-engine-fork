@@ -82,6 +82,18 @@ final class TransmissionStore {
             updateIdleTimer()
         }
     }
+    var removeWhenFinishedSeedingDefault: Bool = false {
+        didSet { UserDefaults.standard.set(removeWhenFinishedSeedingDefault, forKey: Keys.removeWhenFinishedSeedingDefault) }
+    }
+    var badgeIconWithActiveCount: Bool = true {
+        didSet {
+            UserDefaults.standard.set(badgeIconWithActiveCount, forKey: Keys.badgeIconWithActiveCount)
+            updateAppBadge()
+        }
+    }
+    var removeWhenFinishedSeedingHashes: Set<String> = [] {
+        didSet { UserDefaults.standard.set(Array(removeWhenFinishedSeedingHashes), forKey: Keys.removeWhenFinishedSeedingHashes) }
+    }
     var logLevel: LogSeverity = .info {
         didSet {
             UserDefaults.standard.set(logLevel.rawValue, forKey: Keys.logLevel)
@@ -121,6 +133,9 @@ final class TransmissionStore {
         static let liveActivities = "tr.ios.liveActivities"
         static let completionNotifications = "tr.ios.completionNotifications"
         static let keepScreenAwake = "tr.ios.keepScreenAwake"
+        static let removeWhenFinishedSeedingDefault = "tr.ios.removeWhenFinishedSeedingDefault"
+        static let removeWhenFinishedSeedingHashes = "tr.ios.removeWhenFinishedSeedingHashes"
+        static let badgeIconWithActiveCount = "tr.ios.badgeIconWithActiveCount"
         static let logLevel = "tr.ios.logLevel"
         static let groups = "tr.ios.groups"
         static let groupAssignments = "tr.ios.groupAssignments"
@@ -284,6 +299,15 @@ final class TransmissionStore {
         if ud.object(forKey: Keys.keepScreenAwake) != nil {
             keepScreenAwakeWhileActive = ud.bool(forKey: Keys.keepScreenAwake)
         }
+        if ud.object(forKey: Keys.removeWhenFinishedSeedingDefault) != nil {
+            removeWhenFinishedSeedingDefault = ud.bool(forKey: Keys.removeWhenFinishedSeedingDefault)
+        }
+        if ud.object(forKey: Keys.badgeIconWithActiveCount) != nil {
+            badgeIconWithActiveCount = ud.bool(forKey: Keys.badgeIconWithActiveCount)
+        }
+        if let hashes = ud.stringArray(forKey: Keys.removeWhenFinishedSeedingHashes) {
+            removeWhenFinishedSeedingHashes = Set(hashes)
+        }
         if ud.object(forKey: Keys.logLevel) != nil, let lvl = LogSeverity(rawValue: ud.integer(forKey: Keys.logLevel)) {
             logLevel = lvl
         }
@@ -336,15 +360,17 @@ final class TransmissionStore {
             }
         }
 
-        sessionBridge.onRatioLimitHit = { [weak self] _ in
+        sessionBridge.onRatioLimitHit = { [weak self] torrentId in
             Task { @MainActor [weak self] in
-                self?.refreshSnapshot()
+                guard let self else { return }
+                self.handleFinishedSeeding(torrentId: torrentId)
             }
         }
 
-        sessionBridge.onIdleLimitHit = { [weak self] _ in
+        sessionBridge.onIdleLimitHit = { [weak self] torrentId in
             Task { @MainActor [weak self] in
-                self?.refreshSnapshot()
+                guard let self else { return }
+                self.handleFinishedSeeding(torrentId: torrentId)
             }
         }
 
@@ -440,6 +466,34 @@ final class TransmissionStore {
 
         syncSystemIntegrations()
         updateIdleTimer()
+        updateAppBadge()
+    }
+
+    private func handleFinishedSeeding(torrentId: Int) {
+        refreshSnapshot()
+        if let item = torrents.first(where: { $0.id == torrentId }),
+           shouldRemoveWhenFinishedSeeding(for: item) {
+            removeTorrent(torrentId, deleteLocalData: false)
+        }
+    }
+
+    func shouldRemoveWhenFinishedSeeding(for item: TorrentItem) -> Bool {
+        removeWhenFinishedSeedingHashes.contains(item.hashString)
+    }
+
+    func setRemoveWhenFinishedSeeding(_ enabled: Bool, for item: TorrentItem) {
+        if enabled {
+            removeWhenFinishedSeedingHashes.insert(item.hashString)
+        } else {
+            removeWhenFinishedSeedingHashes.remove(item.hashString)
+        }
+    }
+
+    private func updateAppBadge() {
+        let count = badgeIconWithActiveCount ? downloadingTorrentCount : 0
+        Task {
+            try? await UNUserNotificationCenter.current().setBadgeCount(count)
+        }
     }
 
     private func syncSystemIntegrations() {
@@ -728,6 +782,9 @@ final class TransmissionStore {
 
         if let groupID, !pending.hashString.isEmpty {
             torrentGroupAssignments[pending.hashString] = groupID
+        }
+        if removeWhenFinishedSeedingDefault, !pending.hashString.isEmpty {
+            removeWhenFinishedSeedingHashes.insert(pending.hashString)
         }
 
         if trashSourceFile, let sourceURL = pending.sourceFileURL {

@@ -247,6 +247,8 @@ typedef NS_ENUM(NSInteger, TRCompleteness) { TRCompletenessLeech = 0, TRComplete
 @property(nonatomic) BOOL incompleteDirEnabled;
 @property(nonatomic) BOOL renamePartialFiles;
 @property(nonatomic) BOOL startAddedTorrents;
+@property(nonatomic) BOOL verifyOnCompletion;
+@property(nonatomic, copy) NSString* defaultTrackers;
 
 @property(nonatomic) BOOL downloadSpeedLimited;
 @property(nonatomic) NSUInteger downloadSpeedLimitKBps;

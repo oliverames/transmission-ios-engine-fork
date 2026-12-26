@@ -116,8 +116,10 @@ private struct TransfersContainerView: View {
 }
 
 /// Floating Liquid Glass bottom accessory bar displaying aggregate ↓ / ↑ speeds and Turtle Mode toggle.
+/// Tapping the speed summary opens the Quick Bandwidth & Limits sheet (Mac GlobalOptionsPopover parity).
 private struct GlobalSpeedAccessoryBar: View {
     @Environment(TransmissionStore.self) private var store
+    @State private var isShowingQuickLimits = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -134,48 +136,120 @@ private struct GlobalSpeedAccessoryBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel(store.settings.altSpeedEnabled ? "Disable Speed Limit Mode" : "Enable Speed Limit Mode")
 
-            HStack(spacing: 10) {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(TransmissionTheme.downloadingBlue)
-                    Text(TRFormat.compactSpeed(store.totalDownloadSpeed))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .lineLimit(1)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.up")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(TransmissionTheme.seedingGreen)
-                    Text(TRFormat.compactSpeed(store.totalUploadSpeed))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .lineLimit(1)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-            }
-
-            Spacer(minLength: 4)
-
-            if store.settings.altSpeedEnabled {
-                Text("Turtle")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(TransmissionTheme.turtleTeal)
-                    .lineLimit(1)
+            Button {
+                isShowingQuickLimits = true
+            } label: {
+                HStack(spacing: 10) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(TransmissionTheme.downloadingBlue)
+                        Text(TRFormat.compactSpeed(store.totalDownloadSpeed))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(TransmissionTheme.turtleTeal.opacity(0.14), in: Capsule())
-            } else {
-                Text("\(store.torrents.count) \(store.torrents.count == 1 ? "transfer" : "transfers")")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(TransmissionTheme.seedingGreen)
+                        Text(TRFormat.compactSpeed(store.totalUploadSpeed))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                    Spacer(minLength: 4)
+
+                    if store.settings.altSpeedEnabled {
+                        Text("Turtle")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(TransmissionTheme.turtleTeal)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(TransmissionTheme.turtleTeal.opacity(0.14), in: Capsule())
+                    } else {
+                        Text("\(store.torrents.count) \(store.torrents.count == 1 ? "transfer" : "transfers")")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Global Speed and Seeding Limits")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
+        .sheet(isPresented: $isShowingQuickLimits) {
+            GlobalQuickOptionsSheet()
+                .presentationDetents([.medium])
+        }
+    }
+}
+
+private struct GlobalQuickOptionsSheet: View {
+    @Environment(TransmissionStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = SessionSettingsModel()
+    @State private var didLoad = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Bandwidth Limits") {
+                    Toggle(isOn: $draft.altSpeedEnabled) {
+                        Label("Turtle Mode (\(draft.altSpeedDownKBps)↓ / \(draft.altSpeedUpKBps)↑ KB/s)", systemImage: "tortoise.fill")
+                    }
+
+                    Toggle("Limit Download", isOn: $draft.downloadSpeedLimited)
+                    if draft.downloadSpeedLimited {
+                        Stepper("\(draft.downloadSpeedLimitKBps) KB/s", value: $draft.downloadSpeedLimitKBps, in: 10...500_000, step: 100)
+                    }
+
+                    Toggle("Limit Upload", isOn: $draft.uploadSpeedLimited)
+                    if draft.uploadSpeedLimited {
+                        Stepper("\(draft.uploadSpeedLimitKBps) KB/s", value: $draft.uploadSpeedLimitKBps, in: 10...500_000, step: 50)
+                    }
+                }
+
+                Section("Default Seeding Limits") {
+                    Toggle("Stop Seeding at Ratio", isOn: $draft.ratioLimited)
+                    if draft.ratioLimited {
+                        Stepper(String(format: "Ratio: %.2f", draft.ratioLimit), value: $draft.ratioLimit, in: 0.1...50.0, step: 0.25)
+                    }
+
+                    Toggle("Stop Seeding if Idle", isOn: $draft.idleLimited)
+                    if draft.idleLimited {
+                        Stepper("\(draft.idleLimitMinutes) min", value: $draft.idleLimitMinutes, in: 1...10_080, step: 5)
+                    }
+                }
+            }
+            .navigationTitle("Quick Limits")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                if !didLoad {
+                    draft = store.settings
+                    didLoad = true
+                }
+            }
+            .onChange(of: draft) { _, newValue in
+                guard didLoad else { return }
+                store.applySettings(newValue)
+            }
+        }
     }
 }

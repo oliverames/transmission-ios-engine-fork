@@ -13,6 +13,7 @@ struct SettingsView: View {
                 Toggle("Show Add Options Sheet", isOn: $store.showAddOptionsSheet)
                 Toggle("Start Added Transfers Automatically", isOn: $draft.startAddedTorrents)
                 Toggle("Move .torrent to Trash After Adding", isOn: $store.trashSourceTorrentAfterAdd)
+                Toggle("Verify Data on Completion", isOn: $draft.verifyOnCompletion)
                 Toggle("Append .part to Incomplete Files", isOn: $draft.renamePartialFiles)
                 Toggle("Use Incomplete Folder", isOn: $draft.incompleteDirEnabled)
 
@@ -59,6 +60,20 @@ struct SettingsView: View {
                 if draft.idleLimited {
                     Stepper("Idle Limit: \(draft.idleLimitMinutes) min", value: $draft.idleLimitMinutes, in: 1...10_080, step: 5)
                 }
+
+                Toggle("Remove Transfer When Finished Seeding", isOn: $store.removeWhenFinishedSeedingDefault)
+            }
+
+            Section {
+                TextField("One tracker URL per line", text: $draft.defaultTrackers, axis: .vertical)
+                    .lineLimit(2...5)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(.callout, design: .monospaced))
+            } header: {
+                Text("Default Public Trackers")
+            } footer: {
+                Text("Automatically appended to all newly added public torrents.")
             }
 
             Section("Bandwidth & Turtle Mode") {
@@ -241,6 +256,7 @@ struct SettingsView: View {
                 Toggle("Background Downloads", isOn: $store.backgroundDownloadsEnabled)
                 Toggle("Live Activities (Dynamic Island & Lock Screen)", isOn: $store.liveActivitiesEnabled)
                 Toggle("Download Complete Notifications", isOn: $store.completionNotificationsEnabled)
+                Toggle("Badge App Icon with Active Downloads", isOn: $store.badgeIconWithActiveCount)
                 Toggle("Keep Screen Awake While Active", isOn: $store.keepScreenAwakeWhileActive)
 
                 Picker("Transfer Row Style", selection: $store.rowStyle) {

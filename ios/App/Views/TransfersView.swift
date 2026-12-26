@@ -280,6 +280,35 @@ struct TransfersView: View {
         } message: { item in
             Text("Move local data for \"\(item.name)\" to a subfolder inside Transmission's Downloads folder.")
         }
+        .onDrop(of: [.torrent, .fileURL, .url, .plainText], isTargeted: nil) { providers in
+            handleDroppedProviders(providers)
+        }
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.torrent.identifier) {
+                accepted = true
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.torrent.identifier) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in store.prepareAddTorrentData(data) }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                accepted = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in store.handleIncomingURL(url) }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                accepted = true
+                _ = provider.loadObject(ofClass: String.self) { text, _ in
+                    guard let text, text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("magnet:") else { return }
+                    Task { @MainActor in store.prepareAddMagnet(text) }
+                }
+            }
+        }
+        return accepted
     }
 
     private var subtitleText: String {

@@ -1010,6 +1010,8 @@ struct SessionSettingsModel: Equatable, Sendable {
     var incompleteDirEnabled: Bool = false
     var renamePartialFiles: Bool = true
     var startAddedTorrents: Bool = true
+    var verifyOnCompletion: Bool = false
+    var defaultTrackers: String = ""
 
     var downloadSpeedLimited: Bool = false
     var downloadSpeedLimitKBps: Int = 2000
@@ -1067,6 +1069,8 @@ struct SessionSettingsModel: Equatable, Sendable {
         incompleteDirEnabled = s.incompleteDirEnabled
         renamePartialFiles = s.renamePartialFiles
         startAddedTorrents = s.startAddedTorrents
+        verifyOnCompletion = s.verifyOnCompletion
+        defaultTrackers = s.defaultTrackers
         downloadSpeedLimited = s.downloadSpeedLimited
         downloadSpeedLimitKBps = Int(s.downloadSpeedLimitKBps)
         uploadSpeedLimited = s.uploadSpeedLimited
@@ -1117,6 +1121,8 @@ struct SessionSettingsModel: Equatable, Sendable {
         s.incompleteDirEnabled = incompleteDirEnabled
         s.renamePartialFiles = renamePartialFiles
         s.startAddedTorrents = startAddedTorrents
+        s.verifyOnCompletion = verifyOnCompletion
+        s.defaultTrackers = defaultTrackers
         s.downloadSpeedLimited = downloadSpeedLimited
         s.downloadSpeedLimitKBps = UInt(max(0, downloadSpeedLimitKBps))
         s.uploadSpeedLimited = uploadSpeedLimited

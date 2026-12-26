@@ -983,6 +983,13 @@ private struct InspectorOptionsSection: View {
                             store.setIdleLimit(mode: idleMode, minutes: val, for: item.id)
                         }
                 }
+
+                Divider()
+
+                Toggle("Remove when finished seeding", isOn: Binding(
+                    get: { store.shouldRemoveWhenFinishedSeeding(for: item) },
+                    set: { store.setRemoveWhenFinishedSeeding($0, for: item) }
+                ))
             }
 
             optionCard("Priority, Queue & Peers") {

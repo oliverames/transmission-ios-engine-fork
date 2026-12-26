@@ -39,6 +39,8 @@ final class TransmissionBridgeTests: XCTestCase {
         settings.downloadQueueSize = 7
         settings.utpEnabled = true
         settings.dhtEnabled = true
+        settings.verifyOnCompletion = true
+        settings.defaultTrackers = "https://tracker.opentrackr.org/announce"
         bridge.applySessionSettings(settings)
 
         let reloaded = bridge.sessionSettings()
@@ -48,6 +50,28 @@ final class TransmissionBridgeTests: XCTestCase {
         XCTAssertEqual(reloaded.downloadQueueSize, 7)
         XCTAssertTrue(reloaded.utpEnabled)
         XCTAssertTrue(reloaded.dhtEnabled)
+        XCTAssertTrue(reloaded.verifyOnCompletion)
+        XCTAssertEqual(reloaded.defaultTrackers, "https://tracker.opentrackr.org/announce")
+
+        // Verify settings.json actually persisted across a full session restart
+        let configDir = bridge.configDir
+        let downloadDir = bridge.defaultDownloadDir
+        bridge.stop(withTimeout: 1.0)
+        bridge = TRSessionBridge(configDir: configDir, downloadDir: downloadDir)
+        XCTAssertTrue(bridge.start())
+        let afterRestart = bridge.sessionSettings()
+        XCTAssertTrue(afterRestart.altSpeedEnabled)
+        XCTAssertEqual(afterRestart.altSpeedDownKBps, 128)
+        XCTAssertEqual(afterRestart.downloadQueueSize, 7)
+        XCTAssertTrue(afterRestart.verifyOnCompletion)
+        XCTAssertEqual(afterRestart.defaultTrackers, "https://tracker.opentrackr.org/announce")
+
+        // Verify upstream Transmission Web UI is bundled for Remote Access
+        let webIndex = Bundle.main.resourceURL?.appendingPathComponent("public_html/index.html")
+        XCTAssertNotNil(webIndex)
+        if let webIndex {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: webIndex.path))
+        }
     }
 
     func testMagnetLinkInspectAddDuplicateAndControls() throws {
