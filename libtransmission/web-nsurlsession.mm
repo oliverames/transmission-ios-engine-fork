@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +28,15 @@ struct TRWebTaskState
     tr_web::FetchOptions options;
     tr_web::FetchResponse response;
 
+    NSURLSessionTask* task = nil;
+
+    // Data that arrived faster than the speed limit allows.
+    // The task stays suspended until all of it has been released.
+    std::string held_back;
+    std::chrono::steady_clock::time_point last_release = {};
+    bool is_suspended = false;
+    bool is_complete = false;
+
     explicit TRWebTaskState(tr_web::FetchOptions&& options_in) : options{ std::move(options_in) }
     {
         response.user_data = options.done_func_user_data;
@@ -45,10 +55,12 @@ struct TRWebTaskState
 struct TRWebCallbacks
 {
     virtual ~TRWebCallbacks() = default;
-    virtual void handleResponse(NSUInteger task_id, NSURLResponse* response) = 0;
+    // Returns false if the task should be cancelled.
+    virtual bool handleResponse(NSUInteger task_id, NSURLResponse* response) = 0;
     virtual void handleData(NSUInteger task_id, NSData* data) = 0;
     virtual void handleMetrics(NSUInteger task_id, NSURLSessionTaskMetrics* metrics) = 0;
     virtual void handleComplete(NSUInteger task_id, NSError* error) = 0;
+    virtual void releaseHeldBackData(NSUInteger task_id) = 0;
 };
 
 } // namespace
@@ -56,6 +68,7 @@ struct TRWebCallbacks
 @interface TRURLSessionDelegate : NSObject<NSURLSessionDataDelegate, NSURLSessionTaskDelegate>
 - (instancetype)initWithCallbacks:(TRWebCallbacks*)callbacks;
 - (void)detach;
+- (void)releaseHeldBackData:(NSUInteger)taskIdentifier;
 @end
 
 class tr_web::Impl final : public TRWebCallbacks
@@ -155,6 +168,7 @@ class tr_web::Impl final : public TRWebCallbacks
 
         NSURLSessionDataTask* data_task = [session_ dataTaskWithRequest:request];
         NSUInteger const task_id = data_task.taskIdentifier;
+        state->task = data_task;
 
         {
             auto const lock = std::lock_guard{ mutex_ };
@@ -204,12 +218,12 @@ class tr_web::Impl final : public TRWebCallbacks
         return std::empty(tasks_);
     }
 
-    void handleResponse(NSUInteger task_id, NSURLResponse* response) override
+    bool handleResponse(NSUInteger task_id, NSURLResponse* response) override
     {
         auto const state = findTask(task_id);
         if (!state)
         {
-            return;
+            return true;
         }
 
         state->response.did_connect = true;
@@ -218,6 +232,22 @@ class tr_web::Impl final : public TRWebCallbacks
             auto* http = static_cast<NSHTTPURLResponse*>(response);
             state->response.status = static_cast<long>(http.statusCode);
         }
+
+        // A webserver that doesn't support partial content sends the whole
+        // file, which could be larger than the memory available.
+        static auto constexpr PartialContentResponseCode = 206L;
+        if (state->options.range && state->response.status != PartialContentResponseCode)
+        {
+            tr_logAddWarn(
+                fmt::format(
+                    "Couldn't fetch '{}': expected HTTP response code {}, got {}",
+                    state->options.url,
+                    PartialContentResponseCode,
+                    state->response.status));
+            return false;
+        }
+
+        return true;
     }
 
     void handleData(NSUInteger task_id, NSData* data) override
@@ -228,17 +258,38 @@ class tr_web::Impl final : public TRWebCallbacks
             return;
         }
 
+        auto const* const bytes = static_cast<char const*>(data.bytes);
         auto const n_bytes = static_cast<size_t>(data.length);
-        state->response.body.append(static_cast<char const*>(data.bytes), n_bytes);
 
-        if (state->options.speed_limit_tag)
+        if (!state->options.speed_limit_tag)
         {
-            (void)mediator_.clamp(*state->options.speed_limit_tag, n_bytes);
+            addData(*state, bytes, n_bytes);
+            return;
         }
 
-        if (state->options.on_data_received)
+        state->held_back.append(bytes, n_bytes);
+
+        // If a release is already scheduled, then wait for it.
+        if (!state->is_suspended)
         {
-            state->options.on_data_received(n_bytes);
+            state->last_release = std::chrono::steady_clock::now();
+            releaseAllowedData(task_id, *state);
+        }
+    }
+
+    void releaseHeldBackData(NSUInteger task_id) override
+    {
+        auto const state = findTask(task_id);
+        if (!state)
+        {
+            return;
+        }
+
+        releaseAllowedData(task_id, *state);
+
+        if (state->is_complete && std::empty(state->held_back))
+        {
+            finish(task_id);
         }
     }
 
@@ -263,20 +314,8 @@ class tr_web::Impl final : public TRWebCallbacks
 
     void handleComplete(NSUInteger task_id, NSError* error) override
     {
-        std::shared_ptr<TRWebTaskState> state;
-        bool is_destroying = false;
-
-        {
-            auto const lock = std::lock_guard{ mutex_ };
-            is_destroying = destroying_;
-            if (auto it = tasks_.find(task_id); it != std::end(tasks_))
-            {
-                state = std::move(it->second);
-                tasks_.erase(it);
-            }
-        }
-
-        if (!state || is_destroying)
+        auto const state = findTask(task_id);
+        if (!state)
         {
             return;
         }
@@ -287,16 +326,113 @@ class tr_web::Impl final : public TRWebCallbacks
             {
                 state->response.did_timeout = true;
             }
+
+            state->held_back.clear();
         }
 
-        if (state->options.done_func)
+        state->is_complete = true;
+
+        if (std::empty(state->held_back))
+        {
+            finish(task_id);
+        }
+    }
+
+  private:
+    // How long to wait for more bandwidth. Matches the engine's bandwidth period.
+    static auto constexpr BandwidthPause = std::chrono::milliseconds{ 500 };
+
+    static void addData(TRWebTaskState& state, char const* bytes, size_t n_bytes)
+    {
+        state.response.body.append(bytes, n_bytes);
+
+        if (state.options.on_data_received)
+        {
+            state.options.on_data_received(n_bytes);
+        }
+    }
+
+    // Accepts as much of the held-back data as the speed limit allows.
+    // If any is left, suspends the task and tries again after a pause.
+    void releaseAllowedData(NSUInteger task_id, TRWebTaskState& state)
+    {
+        auto const now = std::chrono::steady_clock::now();
+        auto const n_allowed = std::min(
+            mediator_.clamp(*state.options.speed_limit_tag, std::size(state.held_back)),
+            std::size(state.held_back));
+
+        if (n_allowed > 0U)
+        {
+            addData(state, std::data(state.held_back), n_allowed);
+            state.held_back.erase(0U, n_allowed);
+            state.last_release = now;
+        }
+
+        if (std::empty(state.held_back))
+        {
+            if (state.is_suspended)
+            {
+                state.is_suspended = false;
+                [state.task resume];
+            }
+            return;
+        }
+
+        // Nothing is allowed after a torrent is removed, so don't wait forever.
+        if (isShuttingDown() || now - state.last_release >= state.options.timeout_secs)
+        {
+            state.held_back.clear();
+            [state.task cancel];
+            return;
+        }
+
+        if (!state.is_suspended)
+        {
+            state.is_suspended = true;
+            [state.task suspend];
+        }
+
+        TRURLSessionDelegate* delegate = delegate_;
+        NSOperationQueue* queue = delegate_queue_;
+        auto const delay_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(BandwidthPause).count();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay_ns), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            [queue addOperationWithBlock:^{
+                [delegate releaseHeldBackData:task_id];
+            }];
+        });
+    }
+
+    void finish(NSUInteger task_id)
+    {
+        std::shared_ptr<TRWebTaskState> state;
+
+        {
+            auto const lock = std::lock_guard{ mutex_ };
+            if (destroying_)
+            {
+                return;
+            }
+
+            if (auto it = tasks_.find(task_id); it != std::end(tasks_))
+            {
+                state = std::move(it->second);
+                tasks_.erase(it);
+            }
+        }
+
+        if (state && state->options.done_func)
         {
             auto done_func = std::move(state->options.done_func);
             mediator_.run(std::move(done_func), std::move(state->response));
         }
     }
 
-  private:
+    [[nodiscard]] bool isShuttingDown() const
+    {
+        auto const lock = std::lock_guard{ mutex_ };
+        return shutting_down_;
+    }
+
     [[nodiscard]] std::shared_ptr<TRWebTaskState> findTask(NSUInteger task_id) const
     {
         auto const lock = std::lock_guard{ mutex_ };
@@ -375,20 +511,30 @@ class tr_web::Impl final : public TRWebCallbacks
     _callbacks = nullptr;
 }
 
+- (void)releaseHeldBackData:(NSUInteger)taskIdentifier
+{
+    auto const lock = std::lock_guard{ _callbacksMutex };
+    if (_callbacks != nullptr)
+    {
+        _callbacks->releaseHeldBackData(taskIdentifier);
+    }
+}
+
 - (void)URLSession:(NSURLSession*)session
               dataTask:(NSURLSessionDataTask*)dataTask
     didReceiveResponse:(NSURLResponse*)response
      completionHandler:(void (^)(NSURLSessionResponseDisposition))completionHandler
 {
     (void)session;
+    auto is_wanted = true;
     {
         auto const lock = std::lock_guard{ _callbacksMutex };
         if (_callbacks != nullptr)
         {
-            _callbacks->handleResponse(dataTask.taskIdentifier, response);
+            is_wanted = _callbacks->handleResponse(dataTask.taskIdentifier, response);
         }
     }
-    completionHandler(NSURLSessionResponseAllow);
+    completionHandler(is_wanted ? NSURLSessionResponseAllow : NSURLSessionResponseCancel);
 }
 
 - (void)URLSession:(NSURLSession*)session dataTask:(NSURLSessionDataTask*)dataTask didReceiveData:(NSData*)data
