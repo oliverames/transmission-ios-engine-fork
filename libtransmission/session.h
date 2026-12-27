@@ -245,6 +245,7 @@ private:
         }
 
         [[nodiscard]] std::string store_filename(tr_torrent_id_t id) const override;
+        [[nodiscard]] bool is_missing(std::string_view store_filename) const override;
 
     private:
         tr_session& session_;

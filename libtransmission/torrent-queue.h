@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "libtransmission/tr-macros.h"
@@ -25,6 +26,9 @@ public:
 
         [[nodiscard]] virtual std::string config_dir() const = 0;
         [[nodiscard]] virtual std::string store_filename(tr_torrent_id_t id) const = 0;
+
+        // Returns false if it can't tell, e.g. because of a read error.
+        [[nodiscard]] virtual bool is_missing(std::string_view store_filename) const = 0;
     };
 
     explicit tr_torrent_queue(Mediator const& mediator)
@@ -49,6 +53,8 @@ public:
     }
 
     bool to_file(); // NOLINT(modernize-use-nodiscard)
+
+    // Drops the names of files that are missing, also from the saved queue.
     [[nodiscard]] std::vector<std::string> from_file();
 
     static auto constexpr MinQueuePosition = size_t{};

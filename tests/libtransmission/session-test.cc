@@ -7,16 +7,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include <libtransmission/transmission.h>
 
 #include <libtransmission/crypto-utils.h>
+#include <libtransmission/file-utils.h>
 #include <libtransmission/quark.h>
 #include <libtransmission/session-id.h>
 #include <libtransmission/session.h>
@@ -372,6 +375,37 @@ namespace
 // Two sessions on one config dir overwrite each other's settings, resume files
 // and stats. The second still starts; all it can do is report. `session_`
 // already holds this dir.
+TEST_F(SessionTest, removedTorrentLeavesTheSavedQueue)
+{
+    auto* const removed = zeroTorrentInit(ZeroTorrentState::NoFiles);
+    auto* const kept = torrentInitFromFile("ubuntu-20.04.4-desktop-amd64.iso.torrent"sv);
+    auto const expected = "[\n    \"" + kept->store_filename() + "\"\n]";
+    tr_torrentRemove(removed, false);
+    ASSERT_TRUE(waitFor([this]() { return std::size(session_->torrents()) == 1U; }, 5s));
+
+    auto contents = std::vector<char>{};
+    auto done = std::promise<void>{};
+    session_->run_in_session_thread(
+        [this, &contents, &done]()
+        {
+            EXPECT_TRUE(tr_file_read(tr_pathbuf{ session_->configDir(), "/queue.json"sv }, contents));
+            done.set_value();
+        });
+    done.get_future().wait();
+    EXPECT_EQ(expected, std::string(std::data(contents), std::size(contents)));
+}
+
+TEST_F(SessionTest, queueKeepsNamesOfFilesThatCannotBeLoaded)
+{
+    createFileWithContents(tr_pathbuf{ session_->torrentDir(), "/broken.torrent"sv }, "not a torrent"sv);
+    auto const queue_file = tr_pathbuf{ session_->configDir(), "/queue.json"sv };
+    createFileWithContents(queue_file, R"(["gone.torrent", "broken.torrent"])"sv);
+
+    auto const expected = std::vector<std::string>{ "broken.torrent" };
+    EXPECT_EQ(expected, session_->torrent_queue().from_file());
+    EXPECT_EQ(expected, session_->torrent_queue().from_file());
+}
+
 TEST_F(SessionTest, doesNotOwnAConfigDirAnotherSessionHolds)
 {
     EXPECT_FALSE(startsOwningConfigDir(sandboxDir(), quietSettings()));

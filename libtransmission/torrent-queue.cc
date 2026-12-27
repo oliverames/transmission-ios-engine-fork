@@ -7,6 +7,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "libtransmission/torrent-queue.h"
@@ -20,6 +21,18 @@ using namespace std::literals;
 [[nodiscard]] auto get_file_path(std::string_view config_dir) noexcept
 {
     return tr_pathbuf{ config_dir, '/', "queue.json"sv };
+}
+
+bool save_names(std::vector<std::string> const& names, std::string_view const config_dir)
+{
+    auto vec = tr_variant::Vector{};
+    vec.reserve(std::size(names));
+    for (auto const& name : names)
+    {
+        vec.emplace_back(name);
+    }
+
+    return tr_variant_serde::json().to_file(std::move(vec), get_file_path(config_dir));
 }
 } // namespace
 
@@ -112,14 +125,14 @@ bool tr_torrent_queue::to_file()
     }
     set_dirty(false);
 
-    auto vec = tr_variant::Vector{};
-    vec.reserve(std::size(queue_));
+    auto names = std::vector<std::string>{};
+    names.reserve(std::size(queue_));
     for (auto const id : queue_)
     {
-        vec.emplace_back(mediator_.store_filename(id));
+        names.emplace_back(mediator_.store_filename(id));
     }
 
-    return tr_variant_serde::json().to_file(std::move(vec), get_file_path(mediator_.config_dir()));
+    return save_names(names, mediator_.config_dir());
 }
 
 std::vector<std::string> tr_torrent_queue::from_file()
@@ -144,6 +157,11 @@ std::vector<std::string> tr_torrent_queue::from_file()
         {
             ret.emplace_back(*file);
         }
+    }
+
+    if (std::erase_if(ret, [this](std::string const& name) { return mediator_.is_missing(name); }) != 0U)
+    {
+        save_names(ret, mediator_.config_dir());
     }
 
     return ret;

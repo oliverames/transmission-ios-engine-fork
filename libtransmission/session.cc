@@ -256,6 +256,13 @@ std::string tr_session::QueueMediator::store_filename(tr_torrent_id_t id) const
     return tor != nullptr ? tor->store_filename() : std::string{};
 }
 
+bool tr_session::QueueMediator::is_missing(std::string_view const store_filename) const
+{
+    auto error = tr_error{};
+    auto const path = tr_pathbuf{ session_.torrentDir(), '/', store_filename };
+    return !tr_sys_path_get_info(path, 0, &error) && tr_error_is_enoent(error.code());
+}
+
 // ---
 
 bool tr_session::LpdMediator::onPeerFound(std::string_view info_hash_str, tr_address address, tr_port port)

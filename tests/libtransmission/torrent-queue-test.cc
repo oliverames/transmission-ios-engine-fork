@@ -6,6 +6,8 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -42,11 +44,17 @@ struct TorrentQueueTest : public tr::test::SandboxedTest
             return {};
         }
 
+        [[nodiscard]] bool is_missing(std::string_view store_filename) const override
+        {
+            return test_.missing_.contains(store_filename);
+        }
+
     private:
         TorrentQueueTest const& test_;
     };
 
     std::map<tr_torrent_id_t, tr_torrent const&> torrents_;
+    std::set<std::string_view> missing_;
 
     MockMediator mediator_{ *this };
 
@@ -179,4 +187,17 @@ TEST_F(TorrentQueueTest, toFromFile)
     {
         EXPECT_EQ(filenames[i], owned[i]->store_filename());
     }
+}
+
+TEST_F(TorrentQueueTest, fromFileDropsMissingNames)
+{
+    createFileWithContents(sandboxDir() + "/queue.json", R"(["a.torrent", "b.torrent", "c.magnet"])"sv);
+    missing_ = { "b.torrent"sv };
+
+    auto const expected = std::vector<std::string>{ "a.torrent", "c.magnet" };
+    EXPECT_EQ(expected, tr_torrent_queue{ mediator_ }.from_file());
+
+    // it's gone from the saved queue too
+    missing_.clear();
+    EXPECT_EQ(expected, tr_torrent_queue{ mediator_ }.from_file());
 }
