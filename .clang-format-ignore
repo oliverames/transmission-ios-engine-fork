@@ -6,9 +6,6 @@ build/*
 cmake-build-*/*
 libtransmission/version.h
 web/node_modules/*
-ios/.build-libtransmission/*
-ios/.DerivedData*/*
-ios/Vendor/*
 
 # android
 android/*
