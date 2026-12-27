@@ -4,6 +4,7 @@
 // License text can be found in the licenses/ folder.
 
 #include <algorithm>
+#include <future>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -323,6 +324,77 @@ TEST_F(SetLocationTest, putsFilesBackWhenMoveFails)
     // nothing of the failed move is in the way of the next one
     EXPECT_TRUE(tr_sys_path_remove(blocker));
     EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, target_dir, true));
+
+    tr_torrentRemove(tor, true);
+}
+
+TEST_F(SetLocationTest, verifiesFilesInTheNewFolder)
+{
+    tr_sessionSetIncompleteFileNamingEnabled(session_, false); // it would rename the file
+    auto const target_dir = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    blockingTorrentVerify(tor);
+    ASSERT_EQ(0U, tr_torrentStat(tor).left_until_done);
+
+    // the new folder has other data in one of the files
+    auto const other = std::string(tr_torrentFile(tor, 0).length, 'x');
+    auto const filename = tr_pathbuf{ target_dir, '/', tr_torrentFile(tor, 0).name };
+    createFileWithContents(filename, other);
+
+    EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, target_dir, false));
+    auto const is_checked = [tor]()
+    {
+        auto const stat = tr_torrentStat(tor);
+        return stat.activity == TR_STATUS_STOPPED && stat.left_until_done != 0U;
+    };
+    EXPECT_TRUE(waitFor(is_checked, MaxWaitMsec));
+    EXPECT_EQ(tor->total_size(), tr_torrentStat(tor).left_until_done);
+    expectContents(filename, other);
+
+    tr_torrentRemove(tor, false);
+}
+
+TEST_F(SetLocationTest, verifiesBeforeStartingIfInterrupted)
+{
+    auto const target_dir = std::string{ session_->configDir() } + "/target";
+    auto* tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    blockingTorrentVerify(tor);
+    for (tr_file_index_t i = 0, n = tr_torrentFileCount(tor); i < n; ++i)
+    {
+        auto const file = tr_torrentFile(tor, i);
+        createFileWithContents(tr_pathbuf{ target_dir, '/', file.name }, std::string(file.length, 'x'));
+    }
+
+    // In one go, so that the result of the check can't be used in between.
+    auto const store_file = std::string{ tor->store_file() };
+    auto const resume_file = std::string{ tor->resume_file() };
+    auto store = std::vector<char>{};
+    auto resume = std::vector<char>{};
+    auto done = std::promise<void>{};
+    session_->run_in_session_thread(
+        [&]()
+        {
+            tor->set_location(target_dir, false, {});
+            tr_torrentStop(tor);
+            EXPECT_TRUE(tr_file_read(store_file, store));
+            EXPECT_TRUE(tr_file_read(resume_file, resume));
+            done.set_value();
+        });
+    done.get_future().wait();
+
+    // load it again, as after a restart
+    tr_torrentRemove(tor, false);
+    ASSERT_TRUE(waitFor([this]() { return std::size(session_->torrents()) == 0U; }, MaxWaitMsec));
+    createFileWithContents(store_file, std::data(store), std::size(store));
+    createFileWithContents(resume_file, std::data(resume), std::size(resume));
+    auto* const ctor = tr_ctorNew(session_);
+    EXPECT_TRUE(ctor->set_metainfo_from_file(store_file));
+    tr_ctorSetPaused(ctor, TR_FORCE, false);
+    tor = createTorrentAndWaitForVerifyDone(ctor);
+    tr_ctorFree(ctor);
+
+    EXPECT_TRUE(waitFor([tor]() { return tr_torrentStat(tor).activity == TR_STATUS_DOWNLOAD; }, MaxWaitMsec));
+    EXPECT_EQ(tor->total_size(), tr_torrentStat(tor).left_until_done);
 
     tr_torrentRemove(tor, true);
 }

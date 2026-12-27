@@ -646,6 +646,13 @@ void tr_torrent::start(bool bypass_queue, std::optional<bool> has_any_local_data
         return;
     }
 
+    if (needs_verify_)
+    {
+        start_when_stable_ = true;
+        tr_torrentVerify(this);
+        return;
+    }
+
     /* allow finished torrents to be resumed */
     if (tr_torrentIsSeedRatioDone(this))
     {
@@ -1145,12 +1152,23 @@ void tr_torrent::set_location_in_session_thread(
     // tell the torrent where the files are
     if (ok)
     {
+        if (!move_from_old_path && !tr_sys_path_is_same(path, download_dir()) && files().has_any_local_data(&path, 1U))
+        {
+            session->verify_remove(this);
+            needs_verify_ = true;
+        }
+
         set_download_dir(path);
 
         if (move_from_old_path)
         {
             incomplete_dir_.clear();
             current_dir_ = download_dir();
+        }
+
+        if (needs_verify_)
+        {
+            tr_torrentVerify(this);
         }
     }
 
@@ -1751,6 +1769,13 @@ void tr_torrent::VerifyMediator::on_verify_done(bool const aborted)
                 if (tor == nullptr || tor->is_deleting_)
                 {
                     return;
+                }
+
+                // unless another verification has been queued since
+                if (tor->needs_verify_ && tor->verify_state_ == VerifyState::None)
+                {
+                    tor->needs_verify_ = false;
+                    tor->set_dirty();
                 }
 
                 for (tr_file_index_t file = 0, n_files = tor->file_count(); file < n_files; ++file)
@@ -2683,6 +2708,18 @@ time_t tr_torrent::ResumeHelper::date_added() const noexcept
 void tr_torrent::ResumeHelper::load_date_added(time_t when) noexcept
 {
     tor_.date_added_ = when;
+}
+
+// ---
+
+bool tr_torrent::ResumeHelper::needs_verify() const noexcept
+{
+    return tor_.needs_verify_;
+}
+
+void tr_torrent::ResumeHelper::load_needs_verify(bool const val) noexcept
+{
+    tor_.needs_verify_ = val;
 }
 
 // ---

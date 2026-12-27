@@ -728,6 +728,7 @@ auto constexpr MyStatic = std::array<std::string_view, TR_N_KEYS>{
     "utp-enabled"sv, // daemon, rpc, tr_session::Settings
     "utp_enabled"sv, // daemon, rpc, tr_session::Settings
     "v"sv, // BEP0010; BT protocol
+    "verify_needed"sv, // .resume
     "version"sv, // rpc
     "wanted"sv, // rpc
     "watch-dir"sv, // daemon, gtk app, qt app

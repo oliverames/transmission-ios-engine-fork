@@ -739,6 +739,7 @@ enum // NOLINT(performance-enum-size)
     TR_KEY_utp_enabled_kebab_APICOMPAT,
     TR_KEY_utp_enabled,
     TR_KEY_v,
+    TR_KEY_verify_needed,
     TR_KEY_version,
     TR_KEY_wanted,
     TR_KEY_watch_dir_kebab_APICOMPAT,

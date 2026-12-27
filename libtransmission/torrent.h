@@ -77,6 +77,7 @@ struct tr_torrent
         void load_date_done(time_t when) noexcept;
         void load_download_dir(std::string_view dir) noexcept;
         void load_incomplete_dir(std::string_view dir) noexcept;
+        void load_needs_verify(bool val) noexcept;
         void load_seconds_downloading_before_current_start(time_t when) noexcept;
         void load_seconds_seeding_before_current_start(time_t when) noexcept;
         void load_start_when_stable(bool val) noexcept;
@@ -87,6 +88,7 @@ struct tr_torrent
         [[nodiscard]] time_t date_active() const noexcept;
         [[nodiscard]] time_t date_added() const noexcept;
         [[nodiscard]] time_t date_done() const noexcept;
+        [[nodiscard]] bool needs_verify() const noexcept;
         [[nodiscard]] time_t seconds_downloading(time_t now) const noexcept;
         [[nodiscard]] time_t seconds_seeding(time_t now) const noexcept;
         [[nodiscard]] bool start_when_stable() const noexcept;
@@ -1450,6 +1452,10 @@ private:
     bool finished_seeding_by_idle_ = false;
 
     bool needs_completeness_check_ = true;
+
+    // The torrent adopted files that it may not have written.
+    // Don't start until they're verified, to know which pieces to keep.
+    bool needs_verify_ = false;
 
     bool sequential_download_ = false;
 

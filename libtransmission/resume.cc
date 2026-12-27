@@ -792,6 +792,15 @@ tr_resume::fields_t load_from_file(tr_torrent* tor, tr_torrent::ResumeHelper& he
         }
     }
 
+    if ((fields_to_load & tr_resume::VerifyNeeded) != 0)
+    {
+        if (auto const val = map.value_if<bool>(TR_KEY_verify_needed); val)
+        {
+            helper.load_needs_verify(*val);
+            fields_loaded |= tr_resume::VerifyNeeded;
+        }
+    }
+
     if ((fields_to_load & tr_resume::Peers) != 0)
     {
         fields_loaded |= load_peers(map, tor);
@@ -977,6 +986,11 @@ void save(tr_torrent* const tor, tr_torrent::ResumeHelper const& helper)
     map.try_emplace(TR_KEY_sequential_download, tor->is_sequential_download());
     map.try_emplace(TR_KEY_sequential_download_from_piece, tor->sequential_download_from_piece());
     save_peers(map, tor);
+
+    if (helper.needs_verify())
+    {
+        map.try_emplace(TR_KEY_verify_needed, true);
+    }
 
     if (tor->has_metainfo())
     {
