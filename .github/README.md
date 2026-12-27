@@ -13,7 +13,7 @@ This is my fork of [Transmission](https://github.com/transmission/transmission),
 - Web requests go through Apple's `NSURLSession` on iOS instead of libcurl. The new code is in [`web-nsurlsession.mm`](../libtransmission/web-nsurlsession.mm).
 - The CMake build knows about iOS, so the engine and the libraries it bundles compile for it.
 - Launching other programs is turned off on iOS, because apps there can't do that.
-- An early copy of the app is in [`ios/`](../ios). Current app work happens in [transmission-ios](https://github.com/oliverames/transmission-ios).
+- The app itself is in its own repository, [transmission-ios](https://github.com/oliverames/transmission-ios).
 
 ## Which one to use
 

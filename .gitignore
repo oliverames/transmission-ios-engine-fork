@@ -26,12 +26,6 @@ node_modules/
 /android/.cxx
 /android/.gradle
 /android/build
-/ios/.build-libtransmission
-/ios/.DerivedData*
-/ios/.TestResults*
-/ios/Vendor
-/ios/Generated
-/ios/TransmissioniOS.xcodeproj
 
 # clangd compile commands
 compile_commands.json
