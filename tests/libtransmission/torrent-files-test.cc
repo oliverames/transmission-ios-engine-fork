@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <cstddef> // size_t
 #include <cstdint> // uint64_t
 #include <string>
@@ -12,10 +13,16 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h> // symlink()
+#endif
+
 #include <gtest/gtest.h>
 
 #include <libtransmission/transmission.h>
 
+#include <libtransmission/error.h>
+#include <libtransmission/file-utils.h>
 #include <libtransmission/file.h>
 #include <libtransmission/torrent-files.h>
 #include <libtransmission/torrent-metainfo.h>
@@ -136,6 +143,97 @@ TEST_F(TorrentFilesTest, find)
     EXPECT_TRUE(tr_sys_path_remove(partial_filename));
     EXPECT_FALSE(files.find(file_index, std::data(search_path), std::size(search_path)));
 }
+
+TEST_F(TorrentFilesTest, moveKeepsFilesInTheNewFolder)
+{
+    auto const old_dir = tr_pathbuf{ sandboxDir(), "/old"sv };
+    auto const new_dir = tr_pathbuf{ sandboxDir(), "/new"sv };
+    auto files = tr_torrent_files{};
+    files.add("a", 1);
+    files.add("b", 1);
+    createFileWithContents(tr_pathbuf{ old_dir, "/a"sv }, "1"sv);
+    createFileWithContents(tr_pathbuf{ new_dir, "/b"sv }, "2"sv);
+
+    // "b" could be anyone's
+    auto const only_old = std::array{ old_dir.sv() };
+    auto error = tr_error{};
+    EXPECT_FALSE(files.move(only_old, new_dir, "", &error));
+    EXPECT_EQ(EEXIST, error.code());
+    EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ old_dir, "/a"sv }));
+    EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ new_dir, "/a"sv }));
+
+    // "a" is in both folders, so one of them isn't the torrent's
+    createFileWithContents(tr_pathbuf{ new_dir, "/a"sv }, "3"sv);
+    auto const both = std::array{ old_dir.sv(), new_dir.sv() };
+    EXPECT_FALSE(files.move(both, new_dir));
+    EXPECT_FALSE(files.move(both, tr_pathbuf{ sandboxDir(), "/third"sv }));
+    auto contents = std::vector<char>{};
+    EXPECT_TRUE(tr_file_read(tr_pathbuf{ new_dir, "/a"sv }, contents));
+    EXPECT_EQ("3"sv, std::string_view(std::data(contents), std::size(contents)));
+    EXPECT_TRUE(tr_sys_path_remove(tr_pathbuf{ new_dir, "/a"sv }));
+
+    // "b" is the torrent's own
+    EXPECT_TRUE(files.move(both, new_dir));
+    EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ new_dir, "/a"sv }));
+    EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ new_dir, "/b"sv }));
+}
+
+TEST_F(TorrentFilesTest, moveCollectsFilesFromAllOldFolders)
+{
+    auto const dirs = std::array{ tr_pathbuf{ sandboxDir(), "/one"sv }, tr_pathbuf{ sandboxDir(), "/two"sv } };
+    auto const old_dirs = std::array{ dirs[0].sv(), dirs[1].sv() };
+    auto const new_dir = tr_pathbuf{ sandboxDir(), "/new"sv };
+    auto files = tr_torrent_files{};
+    files.add("t/a", 1);
+    files.add("t/b", 1);
+    createFileWithContents(tr_pathbuf{ dirs[0], "/t/a"sv }, "1"sv);
+    createFileWithContents(tr_pathbuf{ dirs[1], "/t/b.part"sv }, "2"sv);
+
+    EXPECT_TRUE(files.move(old_dirs, new_dir, "t"));
+    EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ new_dir, "/t/a"sv }));
+    EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ new_dir, "/t/b.part"sv }));
+    EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ dirs[0], "/t"sv }));
+    EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ dirs[1], "/t"sv }));
+}
+
+// Has to hold whether or not the volume tells the names apart.
+TEST_F(TorrentFilesTest, moveHandlesNamesThatDifferOnlyInCase)
+{
+    auto const old_dir = tr_pathbuf{ sandboxDir(), "/old"sv };
+    auto files = tr_torrent_files{};
+    files.add("t/A", 1);
+    files.add("t/a", 1);
+    createFileWithContents(tr_pathbuf{ old_dir, "/t/A"sv }, "1"sv);
+    createFileWithContents(tr_pathbuf{ old_dir, "/t/a"sv }, "1"sv);
+
+    // to another folder, and then to the same name in capitals
+    auto const new_dir = tr_pathbuf{ sandboxDir(), "/new"sv };
+    auto const new_dir_in_capitals = tr_pathbuf{ sandboxDir(), "/NEW"sv };
+    EXPECT_TRUE(files.move(std::array{ old_dir.sv() }, new_dir, "t"));
+    EXPECT_TRUE(files.move(std::array{ new_dir.sv() }, new_dir_in_capitals, "t"));
+    for (auto const name : { "/t/A"sv, "/t/a"sv })
+    {
+        EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ old_dir, name }));
+        EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ new_dir_in_capitals, name }));
+    }
+}
+
+#ifndef _WIN32
+TEST_F(TorrentFilesTest, moveKeepsFilesThatTheNewFolderLinksTo)
+{
+    auto const old_dir = tr_pathbuf{ sandboxDir(), "/old"sv };
+    auto const new_dir = tr_pathbuf{ sandboxDir(), "/new"sv };
+    auto files = tr_torrent_files{};
+    files.add("t/a", 1);
+    auto const filename = tr_pathbuf{ old_dir, "/t/a"sv };
+    createFileWithContents(filename, "1"sv);
+    EXPECT_TRUE(tr_sys_dir_create(new_dir, 0, 0777));
+    EXPECT_EQ(0, symlink(tr_pathbuf{ old_dir, "/t"sv }.c_str(), tr_pathbuf{ new_dir, "/t"sv }.c_str()));
+
+    EXPECT_TRUE(files.move(std::array{ old_dir.sv() }, new_dir, "t"));
+    EXPECT_TRUE(tr_sys_path_exists(filename));
+}
+#endif
 
 TEST_F(TorrentFilesTest, hasAnyLocalData)
 {

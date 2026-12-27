@@ -3,6 +3,7 @@
 // or any future license endorsed by Mnemosyne LLC.
 // License text can be found in the licenses/ folder.
 
+#include <array>
 #include <cerrno>
 #include <memory>
 #include <span>
@@ -180,7 +181,7 @@ public:
         }
 
         auto error = tr_error{};
-        if (tor->files().move(old_parent, parent, parent_name, &error))
+        if (tor->files().move(std::array{ old_parent }, parent, parent_name, &error))
         {
             return 0;
         }

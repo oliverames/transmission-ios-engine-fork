@@ -14,6 +14,7 @@
 #include <libtransmission/transmission.h>
 
 #include <libtransmission/block-info.h>
+#include <libtransmission/file-utils.h> // tr_file_read()
 #include <libtransmission/file.h> // tr_sys_path_*()
 #include <libtransmission/inout.h>
 #include <libtransmission/quark.h>
@@ -193,6 +194,194 @@ TEST_F(MoveTest, setLocation)
     }
 
     // cleanup
+    tr_torrentRemove(tor, true);
+}
+
+class SetLocationTest : public MoveTest
+{
+protected:
+    [[nodiscard]] static int setLocationAndWait(tr_torrent* tor, std::string_view const dir, bool const move)
+    {
+        auto volatile state = int{ TR_LOC_MOVING };
+        tr_torrentSetLocation(tor, tr_pathbuf{ dir }, move, &state);
+        EXPECT_TRUE(waitFor([&state]() { return state != TR_LOC_MOVING; }, MaxWaitMsec));
+        return state;
+    }
+
+    static void expectAllFilesIn(tr_torrent const* tor, std::string_view const dir)
+    {
+        for (tr_file_index_t i = 0, n = tr_torrentFileCount(tor); i < n; ++i)
+        {
+            auto const expected = tr_pathbuf{ dir, '/', tr_torrentFile(tor, i).name };
+            EXPECT_EQ(expected, tr_torrentFindFile(tor, i));
+        }
+    }
+
+    static void expectContents(std::string_view const filename, std::string_view const expected)
+    {
+        auto contents = std::vector<char>{};
+        EXPECT_TRUE(tr_file_read(filename, contents));
+        EXPECT_EQ(expected, std::string_view(std::data(contents), std::size(contents)));
+    }
+};
+
+TEST_F(SetLocationTest, refusesFolderWhereNameIsTaken)
+{
+    auto const target_dir = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    blockingTorrentVerify(tor);
+    auto const old_dir = std::string{ tr_torrentGetDownloadDir(tor) };
+
+    // the last file, so that a move that starts anyway is noticed
+    auto const last = tr_torrentFileCount(tor) - 1U;
+    for (auto const suffix : { ""sv, tr_torrent_files::PartialFileSuffix })
+    {
+        auto const taken = tr_pathbuf{ target_dir, '/', tr_torrentFile(tor, last).name, suffix };
+        createFileWithContents(taken, "not ours"sv);
+
+        EXPECT_EQ(TR_LOC_ERROR, setLocationAndWait(tor, target_dir, true));
+        EXPECT_EQ(old_dir, tr_torrentGetDownloadDir(tor));
+        expectAllFilesIn(tor, old_dir);
+        expectContents(taken, "not ours"sv);
+        EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ target_dir, '/', tr_torrentFile(tor, 0).name }));
+
+        EXPECT_TRUE(tr_sys_path_remove(taken));
+    }
+
+    // the folder it is already in
+    EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, old_dir, true));
+    expectAllFilesIn(tor, old_dir);
+
+    // the names are free again
+    EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, target_dir, true));
+    expectAllFilesIn(tor, target_dir);
+
+    tr_torrentRemove(tor, true);
+}
+
+TEST_F(SetLocationTest, refusesNameOfFileThatIsNotDownloadedYet)
+{
+    auto const target_dir = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    blockingTorrentVerify(tor);
+    auto const old_dir = std::string{ tr_torrentGetDownloadDir(tor) };
+
+    EXPECT_TRUE(tr_sys_path_remove(tr_pathbuf{ old_dir, '/', tr_torrentFile(tor, 0).name }));
+    auto const taken = tr_pathbuf{ target_dir, '/', tr_torrentFile(tor, 0).name };
+    createFileWithContents(taken, "not ours"sv);
+
+    EXPECT_EQ(TR_LOC_ERROR, setLocationAndWait(tor, target_dir, true));
+    EXPECT_EQ(old_dir, tr_torrentGetDownloadDir(tor));
+    expectContents(taken, "not ours"sv);
+
+    tr_torrentRemove(tor, true);
+}
+
+TEST_F(SetLocationTest, usesFilesThatAreAlreadyThereWithoutMoving)
+{
+    auto const target_dir = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    blockingTorrentVerify(tor);
+    auto const old_dir = std::string{ tr_torrentGetDownloadDir(tor) };
+
+    for (tr_file_index_t i = 0, n = tr_torrentFileCount(tor); i < n; ++i)
+    {
+        auto const file = tr_torrentFile(tor, i);
+        createFileWithContents(tr_pathbuf{ target_dir, '/', file.name }, std::string(file.length, '\0'));
+    }
+
+    EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, target_dir, false));
+    expectAllFilesIn(tor, target_dir);
+    EXPECT_TRUE(tr_sys_path_exists(tr_pathbuf{ old_dir, '/', tr_torrentFile(tor, 0).name }));
+    blockingTorrentVerify(tor);
+    EXPECT_EQ(0, tr_torrentStat(tor).left_until_done);
+
+    tr_torrentRemove(tor, true);
+}
+
+TEST_F(SetLocationTest, putsFilesBackWhenMoveFails)
+{
+    auto const target_dir = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    blockingTorrentVerify(tor);
+    auto const old_dir = std::string{ tr_torrentGetDownloadDir(tor) };
+
+    // a folder can't be moved as a file, so the move fails after the other files
+    auto const last = tr_torrentFileCount(tor) - 1U;
+    auto const blocker = tr_pathbuf{ old_dir, '/', tr_torrentFile(tor, last).name };
+    EXPECT_TRUE(tr_sys_path_remove(blocker));
+    EXPECT_TRUE(tr_sys_dir_create(blocker, 0, 0777));
+
+    EXPECT_EQ(TR_LOC_ERROR, setLocationAndWait(tor, target_dir, true));
+    EXPECT_EQ(old_dir, tr_torrentGetDownloadDir(tor));
+    expectAllFilesIn(tor, old_dir);
+    for (tr_file_index_t i = 0; i <= last; ++i)
+    {
+        EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ target_dir, '/', tr_torrentFile(tor, i).name }));
+    }
+
+    // nothing of the failed move is in the way of the next one
+    EXPECT_TRUE(tr_sys_path_remove(blocker));
+    EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, target_dir, true));
+
+    tr_torrentRemove(tor, true);
+}
+
+class SplitTorrentTest : public SetLocationTest
+{
+protected:
+    void SetUp() override
+    {
+        auto* const map = settings()->get_if<tr_variant::Map>();
+        map->insert_or_assign(TR_KEY_download_dir, "Downloads"sv);
+        map->insert_or_assign(TR_KEY_incomplete_dir, "Incomplete"sv);
+        map->insert_or_assign(TR_KEY_incomplete_dir_enabled, true);
+        SetLocationTest::SetUp();
+    }
+};
+
+// Without its first file, a torrent uses the incomplete dir for new files,
+// and still uses its other files in the download dir.
+TEST_F(SplitTorrentTest, finishesWhenItsOtherFilesAreInTheDownloadDir)
+{
+    auto const download_dir = std::string{ tr_sessionGetDownloadDir(session_) };
+    auto const incomplete_dir = std::string{ tr_sessionGetIncompleteDir(session_) };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::NoFiles);
+    ASSERT_EQ(incomplete_dir, tr_torrentGetCurrentDir(tor));
+
+    for (tr_file_index_t i = 0, n = tr_torrentFileCount(tor); i < n; ++i)
+    {
+        auto const file = tr_torrentFile(tor, i);
+        auto const& dir = i == 0 ? incomplete_dir : download_dir;
+        createFileWithContents(tr_pathbuf{ dir, '/', file.name }, std::string(file.length, '\0'));
+    }
+
+    blockingTorrentVerify(tor);
+    EXPECT_TRUE(waitFor([tor, &download_dir]() { return tr_torrentGetCurrentDir(tor) == download_dir; }, MaxWaitMsec));
+    EXPECT_EQ(0, tr_torrentStat(tor).left_until_done);
+    EXPECT_EQ(tr_stat::Error::Ok, tr_torrentStat(tor).error);
+    expectAllFilesIn(tor, download_dir);
+    EXPECT_FALSE(tr_sys_path_exists(tr_pathbuf{ incomplete_dir, '/', tr_torrentFile(tor, 0).name }));
+
+    tr_torrentRemove(tor, true);
+}
+
+TEST_F(SplitTorrentTest, movesFilesFromBothFolders)
+{
+    auto const download_dir = std::string{ tr_sessionGetDownloadDir(session_) };
+    auto const incomplete_dir = std::string{ tr_sessionGetIncompleteDir(session_) };
+    auto const target_dir = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::NoFiles);
+    createFileWithContents(tr_pathbuf{ incomplete_dir, '/', tr_torrentFile(tor, 0).name }, "not finished"sv);
+    createFileWithContents(tr_pathbuf{ download_dir, '/', tr_torrentFile(tor, 1).name }, std::string(4096U, '\0'));
+
+    EXPECT_EQ(TR_LOC_DONE, setLocationAndWait(tor, target_dir, true));
+    for (tr_file_index_t i = 0; i < 2; ++i)
+    {
+        auto const expected = tr_pathbuf{ target_dir, '/', tr_torrentFile(tor, i).name };
+        EXPECT_EQ(expected, tr_torrentFindFile(tor, i));
+    }
+
     tr_torrentRemove(tor, true);
 }
 

@@ -11,6 +11,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -108,8 +109,11 @@ public:
         return ret;
     }
 
+    // Moves the torrent's files from all of `old_parents` to `parent_in`.
+    // `old_parents` are the folders the torrent uses; `parent_in` can be one of them.
+    // Refuses to replace files. If a file can't be moved, puts the others back.
     bool move(
-        std::string_view old_parent_in,
+        std::span<std::string_view const> old_parents,
         std::string_view parent_in,
         std::string_view parent_name = "",
         tr_error* error = nullptr) const;
@@ -174,6 +178,14 @@ public:
     static constexpr std::string_view PartialFileSuffix = ".part";
 
 private:
+    // pairs of old and new filenames
+    using moves_t = std::vector<std::pair<std::string, std::string>>;
+
+    [[nodiscard]] std::optional<moves_t> plan_moves(
+        std::span<std::string_view const> old_parents,
+        std::string_view parent,
+        tr_error* error) const;
+
     struct file_t
     {
     public:

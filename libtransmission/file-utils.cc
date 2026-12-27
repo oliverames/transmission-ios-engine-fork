@@ -180,9 +180,15 @@ bool tr_file_move(std::string_view oldpath, std::string_view newpath, bool allow
     }
 
     /* Otherwise, copy the file. */
+    bool const is_replacing = tr_sys_path_exists(newpath);
     if (!tr_sys_path_copy(oldpath, newpath, error))
     {
         error->prefix_message("Unable to copy: ");
+        if (!is_replacing)
+        {
+            // it's an incomplete copy
+            tr_sys_path_remove(newpath);
+        }
         return false;
     }
 

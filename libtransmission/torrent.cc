@@ -1086,8 +1086,33 @@ tr_torrent* tr_torrentNew(tr_ctor* ctor, tr_torrent** setme_duplicate_of)
 
 // --- Location
 
+namespace
+{
+namespace location_helpers
+{
+size_t buildSearchPathArray(tr_torrent const* tor, std::string_view* paths)
+{
+    auto* walk = paths;
+
+    if (auto const& path = tor->download_dir(); !std::empty(path))
+    {
+        *walk++ = path.sv();
+    }
+
+    if (auto const& path = tor->incomplete_dir(); !std::empty(path))
+    {
+        *walk++ = path.sv();
+    }
+
+    return walk - paths;
+}
+} // namespace location_helpers
+} // namespace
+
 void tr_torrent::set_location_in_session_thread(std::string_view const path, bool move_from_old_path, int volatile* setme_state)
 {
+    using namespace location_helpers;
+
     TR_ASSERT(session->am_in_session_thread());
 
     auto ok = true;
@@ -1103,7 +1128,9 @@ void tr_torrent::set_location_in_session_thread(std::string_view const path, boo
         session->verify_remove(this);
 
         auto error = tr_error{};
-        ok = files().move(current_dir(), path, name(), &error);
+        auto old_dirs = std::array<std::string_view, 4>{};
+        auto const n_old_dirs = buildSearchPathArray(this, std::data(old_dirs));
+        ok = files().move(std::span{ old_dirs }.first(n_old_dirs), path, name(), &error);
         if (error)
         {
             this->error().set_local_error(
@@ -1134,29 +1161,6 @@ void tr_torrent::set_location_in_session_thread(std::string_view const path, boo
         *setme_state = ok ? TR_LOC_DONE : TR_LOC_ERROR;
     }
 }
-
-namespace
-{
-namespace location_helpers
-{
-size_t buildSearchPathArray(tr_torrent const* tor, std::string_view* paths)
-{
-    auto* walk = paths;
-
-    if (auto const& path = tor->download_dir(); !std::empty(path))
-    {
-        *walk++ = path.sv();
-    }
-
-    if (auto const& path = tor->incomplete_dir(); !std::empty(path))
-    {
-        *walk++ = path.sv();
-    }
-
-    return walk - paths;
-}
-} // namespace location_helpers
-} // namespace
 
 void tr_torrent::set_location(std::string_view location, bool move_from_old_path, int volatile* setme_state)
 {
