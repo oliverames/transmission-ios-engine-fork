@@ -1109,25 +1109,23 @@ size_t buildSearchPathArray(tr_torrent const* tor, std::string_view* paths)
 } // namespace location_helpers
 } // namespace
 
-void tr_torrent::set_location_in_session_thread(std::string_view const path, bool move_from_old_path, int volatile* setme_state)
+void tr_torrent::set_location_in_session_thread(
+    std::string_view const path,
+    bool move_from_old_path,
+    SetLocationDoneCallback const& callback)
 {
     using namespace location_helpers;
 
     TR_ASSERT(session->am_in_session_thread());
 
+    auto error = tr_error{};
     auto ok = true;
     if (move_from_old_path)
     {
-        if (setme_state != nullptr)
-        {
-            *setme_state = TR_LOC_MOVING;
-        }
-
         // ensure the files are all closed and idle before moving
         session->close_torrent_files(id());
         session->verify_remove(this);
 
-        auto error = tr_error{};
         auto old_dirs = std::array<std::string_view, 4>{};
         auto const n_old_dirs = buildSearchPathArray(this, std::data(old_dirs));
         ok = files().move(std::span{ old_dirs }.first(n_old_dirs), path, name(), &error);
@@ -1156,21 +1154,16 @@ void tr_torrent::set_location_in_session_thread(std::string_view const path, boo
         }
     }
 
-    if (setme_state != nullptr)
+    if (callback)
     {
-        *setme_state = ok ? TR_LOC_DONE : TR_LOC_ERROR;
+        callback(error);
     }
 }
 
-void tr_torrent::set_location(std::string_view location, bool move_from_old_path, int volatile* setme_state)
+void tr_torrent::set_location(std::string_view location, bool move_from_old_path, SetLocationDoneCallback&& callback)
 {
-    if (setme_state != nullptr)
-    {
-        *setme_state = TR_LOC_MOVING;
-    }
-
-    session->run_in_session_thread([this, loc = std::string(location), move_from_old_path, setme_state]()
-                                   { set_location_in_session_thread(loc, move_from_old_path, setme_state); });
+    session->run_in_session_thread([this, loc = std::string(location), move_from_old_path, cb = std::move(callback)]()
+                                   { set_location_in_session_thread(loc, move_from_old_path, cb); });
 }
 
 void tr_torrentSetLocation(tr_torrent* tor, char const* location, bool move_from_old_path, int volatile* setme_state)
@@ -1179,7 +1172,17 @@ void tr_torrentSetLocation(tr_torrent* tor, char const* location, bool move_from
     tr_return_if_fail(location != nullptr);
     tr_return_if_fail(*location != '\0');
 
-    tor->set_location(location, move_from_old_path, setme_state);
+    if (setme_state == nullptr)
+    {
+        tor->set_location(location, move_from_old_path, {});
+        return;
+    }
+
+    *setme_state = TR_LOC_MOVING;
+    tor->set_location(
+        location,
+        move_from_old_path,
+        [setme_state](tr_error const& error) { *setme_state = error ? TR_LOC_ERROR : TR_LOC_DONE; });
 }
 
 std::optional<tr_torrent_files::FoundFile> tr_torrent::find_file(tr_file_index_t file_index) const
@@ -1890,7 +1893,7 @@ void tr_torrent::recheck_completeness()
 
             if (current_dir() == incomplete_dir())
             {
-                set_location(download_dir(), true, nullptr);
+                set_location(download_dir(), true, {});
             }
 
             done_(this, recent_change);

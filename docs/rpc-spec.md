@@ -550,6 +550,10 @@ Request parameters:
 
 Response parameters: none
 
+The response is sent when the torrents have been moved. If `location` already has
+a file with the name of one of a torrent's files, that torrent isn't moved and the
+response is an error. Other torrents in `ids` can still have been moved.
+
 ### 3.7 Renaming a torrent's path
 Method name: `torrent_rename_path`
 

@@ -146,6 +146,7 @@ struct tr_torrent
 
     using labels_t = std::vector<tr_interned_string>;
 
+    using SetLocationDoneCallback = std::function<void(tr_error const&)>;
     using VerifyDoneCallback = std::function<void(tr_torrent*)>;
 
     class VerifyMediator : public tr_verify_worker::Mediator
@@ -179,7 +180,8 @@ struct tr_torrent
     {
     }
 
-    void set_location(std::string_view location, bool move_from_old_path, int volatile* setme_state);
+    // The callback is called in the session thread, with an error if the files couldn't be moved.
+    void set_location(std::string_view location, bool move_from_old_path, SetLocationDoneCallback&& callback);
 
     void rename_path(std::string_view oldpath, std::string_view newname, tr_torrent_rename_done_func&& callback);
 
@@ -1336,7 +1338,10 @@ private:
 
     void update_file_path(tr_file_index_t file, std::optional<bool> has_file) const;
 
-    void set_location_in_session_thread(std::string_view path, bool move_from_old_path, int volatile* setme_state);
+    void set_location_in_session_thread(
+        std::string_view path,
+        bool move_from_old_path,
+        SetLocationDoneCallback const& callback);
 
     void rename_path_in_session_thread(
         std::string_view oldpath,

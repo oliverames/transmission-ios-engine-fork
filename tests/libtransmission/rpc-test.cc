@@ -307,6 +307,50 @@ TEST_F(RpcTest, idAsync)
     }
 }
 
+TEST_F(RpcTest, torrentSetLocationReportsRefusedMove)
+{
+    auto const location = tr_pathbuf{ session_->configDir(), "/target"sv };
+    auto* const tor = zeroTorrentInit(ZeroTorrentState::Complete);
+    ASSERT_NE(nullptr, tor);
+
+    auto const set_location = [this, tor, &location]()
+    {
+        auto params_map = tr_variant::Map{ 3U };
+        params_map.try_emplace(TR_KEY_ids, tor->id());
+        params_map.try_emplace(TR_KEY_location, location.sv());
+        params_map.try_emplace(TR_KEY_move, true);
+        auto request_map = tr_variant::Map{ 4U };
+        request_map.try_emplace(TR_KEY_jsonrpc, JsonRpc::Version);
+        request_map.try_emplace(TR_KEY_id, 1);
+        request_map.try_emplace(TR_KEY_method, tr_variant::unmanaged_string(TR_KEY_torrent_set_location));
+        request_map.try_emplace(TR_KEY_params, std::move(params_map));
+
+        auto request = tr_variant{ std::move(request_map) };
+        auto promise = std::promise<tr_variant>{};
+        auto future = promise.get_future();
+        tr_rpc_request_exec(session_, request, [&promise](tr_variant&& resp) { promise.set_value(std::move(resp)); });
+        return future.get();
+    };
+
+    auto const taken = tr_pathbuf{ location, '/', tr_torrentFile(tor, 0).name };
+    createFileWithContents(taken, "not ours"sv);
+    auto response = set_location();
+    auto const* response_map = response.get_if<tr_variant::Map>();
+    ASSERT_NE(nullptr, response_map);
+    auto const* const error = response_map->find_if<tr_variant::Map>(TR_KEY_error);
+    ASSERT_NE(nullptr, error);
+    EXPECT_EQ(JsonRpc::Error::SYSTEM_ERROR, error->value_if<int64_t>(TR_KEY_code));
+
+    EXPECT_TRUE(tr_sys_path_remove(taken));
+    response = set_location();
+    response_map = response.get_if<tr_variant::Map>();
+    ASSERT_NE(nullptr, response_map);
+    EXPECT_EQ(std::end(*response_map), response_map->find(TR_KEY_error));
+    EXPECT_EQ(location, tr_torrentGetCurrentDir(tor));
+
+    tr_torrentRemove(tor, true);
+}
+
 TEST_F(RpcTest, tagAsyncLegacy)
 {
     auto* tor = zeroTorrentInit(ZeroTorrentState::Complete);

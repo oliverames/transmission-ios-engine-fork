@@ -1423,32 +1423,57 @@ namespace make_torrent_field_helpers
     return { err, std::move(errmsg) };
 }
 
-[[nodiscard]] std::pair<JsonRpc::Error::Code, std::string> torrentSetLocation(
-    tr_session* session,
-    tr_variant::Map const& args_in,
-    tr_variant::Map& /*args_out*/)
+void torrentSetLocation(tr_session* session, tr_variant::Map const& args_in, struct tr_rpc_idle_data* idle_data)
 {
     using namespace JsonRpc;
 
     auto const location = args_in.value_if<std::string_view>(TR_KEY_location);
     if (!location)
     {
-        return { Error::INVALID_PARAMS, "no location"s };
+        tr_rpc_idle_done(idle_data, Error::INVALID_PARAMS, "no location"sv);
+        return;
     }
 
     if (tr_sys_path_is_relative(*location))
     {
-        return { Error::PATH_NOT_ABSOLUTE, "new location path is not absolute"s };
+        tr_rpc_idle_done(idle_data, Error::PATH_NOT_ABSOLUTE, "new location path is not absolute"sv);
+        return;
     }
+
+    auto const torrents = getTorrents(session, args_in);
+    if (std::empty(torrents))
+    {
+        tr_rpc_idle_done(idle_data, Error::SUCCESS, {});
+        return;
+    }
+
+    // Answer after the last torrent is done, with the first error, if any.
+    struct Progress
+    {
+        size_t n_left;
+        std::string errmsg;
+    };
+    auto const progress = std::make_shared<Progress>(Progress{ .n_left = std::size(torrents), .errmsg = {} });
+    auto const on_done = [idle_data, progress](tr_error const& error)
+    {
+        if (error && std::empty(progress->errmsg))
+        {
+            progress->errmsg = error.message();
+        }
+
+        if (--progress->n_left == 0U)
+        {
+            auto const ok = std::empty(progress->errmsg);
+            tr_rpc_idle_done(idle_data, ok ? Error::SUCCESS : Error::SYSTEM_ERROR, progress->errmsg);
+        }
+    };
 
     auto const move_flag = args_in.value_if<bool>(TR_KEY_move).value_or(false);
-    for (auto* tor : getTorrents(session, args_in))
+    for (auto* tor : torrents)
     {
-        tor->set_location(*location, move_flag, nullptr);
+        tor->set_location(*location, move_flag, on_done);
         session->rpcNotify(TR_RPC_TORRENT_MOVED, tor->id());
     }
-
-    return { Error::SUCCESS, std::string{} };
 }
 
 // ---
@@ -2806,7 +2831,7 @@ using SessionAccessors = std::pair<SessionGetter, SessionSetter>;
 
 using SyncHandler = std::pair<JsonRpc::Error::Code, std::string> (*)(tr_session*, tr_variant::Map const&, tr_variant::Map&);
 
-auto const sync_handlers = small::max_size_map<tr_quark, std::pair<SyncHandler, bool /*has_side_effects*/>, 20U>{ {
+auto const sync_handlers = small::max_size_map<tr_quark, std::pair<SyncHandler, bool /*has_side_effects*/>, 19U>{ {
     { TR_KEY_free_space, { freeSpace, false } },
     { TR_KEY_group_get, { groupGet, false } },
     { TR_KEY_group_set, { groupSet, true } },
@@ -2822,7 +2847,6 @@ auto const sync_handlers = small::max_size_map<tr_quark, std::pair<SyncHandler, 
     { TR_KEY_torrent_reannounce, { torrentReannounce, true } },
     { TR_KEY_torrent_remove, { torrentRemove, true } },
     { TR_KEY_torrent_set, { torrentSet, true } },
-    { TR_KEY_torrent_set_location, { torrentSetLocation, true } },
     { TR_KEY_torrent_start, { torrentStart, true } },
     { TR_KEY_torrent_start_now, { torrentStartNow, true } },
     { TR_KEY_torrent_stop, { torrentStop, true } },
@@ -2831,11 +2855,12 @@ auto const sync_handlers = small::max_size_map<tr_quark, std::pair<SyncHandler, 
 
 using AsyncHandler = void (*)(tr_session*, tr_variant::Map const&, tr_rpc_idle_data*);
 
-auto const async_handlers = small::max_size_map<tr_quark, std::pair<AsyncHandler, bool /*has_side_effects*/>, 4U>{ {
+auto const async_handlers = small::max_size_map<tr_quark, std::pair<AsyncHandler, bool /*has_side_effects*/>, 5U>{ {
     { TR_KEY_blocklist_update, { blocklistUpdate, true } },
     { TR_KEY_port_test, { portTest, false } },
     { TR_KEY_torrent_add, { torrentAdd, true } },
     { TR_KEY_torrent_rename_path, { torrentRenamePath, true } },
+    { TR_KEY_torrent_set_location, { torrentSetLocation, true } },
 } };
 
 void noop_response_callback(tr_variant&& /*response*/)
