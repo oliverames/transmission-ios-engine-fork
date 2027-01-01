@@ -355,6 +355,11 @@ void notifyBatchQueueChange(tr_session* session, std::vector<tr_torrent*> const&
     tr_variant::Map const& args_in,
     tr_variant::Map& /*args_out*/)
 {
+    if (session->is_rpc_start_blocked())
+    {
+        return { JsonRpc::Error::SYSTEM_ERROR, "transfers cannot start right now"s };
+    }
+
     auto torrents = getTorrents(session, args_in);
     std::ranges::sort(torrents, tr_torrent::CompareQueuePosition);
     for (auto* tor : torrents)
@@ -374,6 +379,11 @@ void notifyBatchQueueChange(tr_session* session, std::vector<tr_torrent*> const&
     tr_variant::Map const& args_in,
     tr_variant::Map& /*args_out*/)
 {
+    if (session->is_rpc_start_blocked())
+    {
+        return { JsonRpc::Error::SYSTEM_ERROR, "transfers cannot start right now"s };
+    }
+
     auto torrents = getTorrents(session, args_in);
     std::ranges::sort(torrents, tr_torrent::CompareQueuePosition);
     for (auto* tor : torrents)
@@ -429,6 +439,11 @@ void notifyBatchQueueChange(tr_session* session, std::vector<tr_torrent*> const&
     tr_variant::Map const& args_in,
     tr_variant::Map& /*args_out*/)
 {
+    if (session->is_rpc_start_blocked())
+    {
+        return { JsonRpc::Error::SYSTEM_ERROR, "transfers cannot start right now"s };
+    }
+
     for (auto* tor : getTorrents(session, args_in))
     {
         if (tr_torrentCanManualUpdate(tor))
@@ -1694,6 +1709,11 @@ void add_torrent_impl(struct tr_rpc_idle_data* data, tr_ctor& ctor)
 {
     using namespace JsonRpc;
 
+    if (data->session->is_rpc_start_blocked())
+    {
+        ctor.set_paused(TR_FORCE, true);
+    }
+
     tr_torrent* duplicate_of = nullptr;
     tr_torrent* tor = tr_torrentNew(&ctor, &duplicate_of);
 
@@ -1893,6 +1913,12 @@ void torrentAdd(tr_session* session, tr_variant::Map const& args_in, tr_rpc_idle
 
     if (isCurlURL(filename))
     {
+        if (session->is_rpc_start_blocked())
+        {
+            tr_rpc_idle_done(idle_data, Error::SYSTEM_ERROR, "transfers cannot start right now"sv);
+            return;
+        }
+
         auto* const d = new add_torrent_idle_data{ idle_data, std::move(ctor) };
         auto options = tr_web::FetchOptions{
             filename,

@@ -12,6 +12,7 @@
 #define TR_NAME "Transmission"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef> // size_t
 #include <cstdint> // uintX_t
@@ -925,6 +926,16 @@ public:
         return TR_RPC_OK;
     }
 
+    void set_rpc_start_blocked(bool blocked) noexcept
+    {
+        rpc_start_blocked_.store(blocked, std::memory_order_relaxed);
+    }
+
+    [[nodiscard]] bool is_rpc_start_blocked() const noexcept
+    {
+        return rpc_start_blocked_.load(std::memory_order_relaxed);
+    }
+
     [[nodiscard]] TR_CONSTEXPR23 auto get_anti_brute_force_limit() const noexcept
     {
         return rpc_server_->get_anti_brute_force_limit();
@@ -1249,6 +1260,8 @@ private:
     tr_port advertised_peer_port_;
 
     bool is_closing_ = false;
+
+    std::atomic<bool> rpc_start_blocked_{ false };
 
     /// fields that aren't trivial,
     /// but are self-contained / don't hold references to others
