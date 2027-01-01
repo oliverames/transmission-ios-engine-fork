@@ -33,9 +33,27 @@ struct TRWebTaskState
     // Data that arrived faster than the speed limit allows.
     // The task stays suspended until all of it has been released.
     std::string held_back;
+    size_t held_back_offset = 0U;
     std::chrono::steady_clock::time_point last_release = {};
     bool is_suspended = false;
     bool is_complete = false;
+    bool rejected_in_response = false;
+
+    [[nodiscard]] size_t heldBackSize() const noexcept
+    {
+        return held_back.size() - held_back_offset;
+    }
+
+    [[nodiscard]] bool hasHeldBack() const noexcept
+    {
+        return held_back_offset < held_back.size();
+    }
+
+    void clearHeldBack() noexcept
+    {
+        held_back.clear();
+        held_back_offset = 0U;
+    }
 
     explicit TRWebTaskState(tr_web::FetchOptions&& options_in) : options{ std::move(options_in) }
     {
@@ -238,6 +256,7 @@ class tr_web::Impl final : public TRWebCallbacks
         static auto constexpr PartialContentResponseCode = 206L;
         if (state->options.range && state->response.status != PartialContentResponseCode)
         {
+            state->rejected_in_response = true;
             tr_logAddWarn(
                 fmt::format(
                     "Couldn't fetch '{}': expected HTTP response code {}, got {}",
@@ -287,7 +306,7 @@ class tr_web::Impl final : public TRWebCallbacks
 
         releaseAllowedData(task_id, *state);
 
-        if (state->is_complete && std::empty(state->held_back))
+        if (state->is_complete && !state->hasHeldBack())
         {
             finish(task_id);
         }
@@ -327,12 +346,19 @@ class tr_web::Impl final : public TRWebCallbacks
                 state->response.did_timeout = true;
             }
 
-            state->held_back.clear();
+            // A mid-transfer drop after 2xx headers must not be reported as a successful truncated response.
+            if (!state->rejected_in_response && state->response.status >= 200L && state->response.status < 300L)
+            {
+                state->response.status = state->response.did_timeout ? 408L : 0L;
+                state->response.body.clear();
+            }
+
+            state->clearHeldBack();
         }
 
         state->is_complete = true;
 
-        if (std::empty(state->held_back))
+        if (!state->hasHeldBack())
         {
             finish(task_id);
         }
@@ -357,18 +383,23 @@ class tr_web::Impl final : public TRWebCallbacks
     void releaseAllowedData(NSUInteger task_id, TRWebTaskState& state)
     {
         auto const now = std::chrono::steady_clock::now();
+        auto const remaining = state.heldBackSize();
         auto const n_allowed = std::min(
-            mediator_.clamp(*state.options.speed_limit_tag, std::size(state.held_back)),
-            std::size(state.held_back));
+            mediator_.clamp(*state.options.speed_limit_tag, remaining),
+            remaining);
 
         if (n_allowed > 0U)
         {
-            addData(state, std::data(state.held_back), n_allowed);
-            state.held_back.erase(0U, n_allowed);
+            addData(state, std::data(state.held_back) + state.held_back_offset, n_allowed);
+            state.held_back_offset += n_allowed;
+            if (!state.hasHeldBack())
+            {
+                state.clearHeldBack();
+            }
             state.last_release = now;
         }
 
-        if (std::empty(state.held_back))
+        if (!state.hasHeldBack())
         {
             if (state.is_suspended)
             {
@@ -379,9 +410,13 @@ class tr_web::Impl final : public TRWebCallbacks
         }
 
         // Nothing is allowed after a torrent is removed, so don't wait forever.
-        if (isShuttingDown() || now - state.last_release >= state.options.timeout_secs)
+        auto const shutting_down = isShuttingDown();
+        if (shutting_down || now - state.last_release >= state.options.timeout_secs)
         {
-            state.held_back.clear();
+            state.response.did_timeout = !shutting_down;
+            state.response.status = shutting_down ? 0L : 408L;
+            state.response.body.clear();
+            state.clearHeldBack();
             [state.task cancel];
             return;
         }
